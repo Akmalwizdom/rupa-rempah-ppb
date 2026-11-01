@@ -14,7 +14,7 @@ class CatalogViewModel extends ChangeNotifier {
       accent: 0xFFE9B949,
     ),
     Product(
-      name: 'Lulur Kuning',
+      name: 'Lulur Kuning Sekar Sari Original',
       category: 'Perawatan tubuh',
       description:
           'Lulur rempah untuk membantu menghaluskan, membersihkan, dan merawat kulit agar tampak lebih cerah.',
@@ -41,7 +41,7 @@ class CatalogViewModel extends ChangeNotifier {
       accent: 0xFFB9764A,
     ),
     Product(
-      name: 'Deodorant Teen',
+      name: 'Deodorant Spray Yasmin Refill',
       category: 'Perawatan tubuh',
       description:
           'Deodoran untuk membantu menjaga kesegaran tubuh dan memberikan rasa percaya diri sepanjang hari.',
