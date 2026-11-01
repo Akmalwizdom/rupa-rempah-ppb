@@ -10,7 +10,7 @@ class CatalogViewModel extends ChangeNotifier {
       description:
           'Sabun cair herbal untuk membersihkan dan menyegarkan kulit dengan lembut setiap hari.',
       price: 20000,
-      imagePath: 'products/Sabun-Cair-Herbal-Az-Zahra.png',
+      imagePath: 'assets/products/Sabun-Cair-Herbal-Az-Zahra.png',
       accent: 0xFFE9B949,
     ),
     Product(
@@ -19,7 +19,7 @@ class CatalogViewModel extends ChangeNotifier {
       description:
           'Lulur rempah untuk membantu menghaluskan, membersihkan, dan merawat kulit agar tampak lebih cerah.',
       price: 64999,
-      imagePath: 'products/lulur-kuning.png',
+      imagePath: 'assets/products/lulur-kuning.png',
       accent: 0xFFD7B58D,
     ),
     Product(
@@ -28,7 +28,7 @@ class CatalogViewModel extends ChangeNotifier {
       description:
           'Lulur rempah untuk membantu mengangkat sel kulit mati dan membuat kulit terasa lebih bersih serta lembut.',
       price: 14999,
-      imagePath: 'products/lulur-rempah-hitam.png',
+      imagePath: 'assets/products/lulur-rempah-hitam.png',
       accent: 0xFF6D5546,
     ),
     Product(
@@ -37,7 +37,7 @@ class CatalogViewModel extends ChangeNotifier {
       description:
           'Scrub wajah berbahan rempah untuk membantu membersihkan kulit dan mengangkat sel kulit mati dengan lembut.',
       price: 13999,
-      imagePath: 'products/facial-peeling-scrub-rempah.png',
+      imagePath: 'assets/products/facial-peeling-scrub-rempah.png',
       accent: 0xFFB9764A,
     ),
     Product(
@@ -46,7 +46,7 @@ class CatalogViewModel extends ChangeNotifier {
       description:
           'Deodoran untuk membantu menjaga kesegaran tubuh dan memberikan rasa percaya diri sepanjang hari.',
       price: 69999,
-      imagePath: 'products/deodorant-teen.png',
+      imagePath: 'assets/products/deodorant-teen.png',
       accent: 0xFF8DB58A,
     ),
     Product(
@@ -55,7 +55,7 @@ class CatalogViewModel extends ChangeNotifier {
       description:
           'Kompres herbal untuk membantu memberikan sensasi rileks pada perawatan tubuh dan wajah.',
       price: 19999,
-      imagePath: 'products/Herbal-Body-and-Facial-Ball-Compress-Manisha.png',
+      imagePath: 'assets/products/Herbal-Body-and-Facial-Ball-Compress-Manisha.png',
       accent: 0xFFA3C66C,
     ),
   ];
