@@ -135,6 +135,7 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  final fullName = TextEditingController();
   final username = TextEditingController();
   final password = TextEditingController();
   late bool isRegisterMode = !widget.hasAccount;
@@ -149,6 +150,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    fullName.dispose();
     username.dispose();
     password.dispose();
     viewModel.dispose();
@@ -156,18 +158,32 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> submit() async {
+    if (isRegisterMode && fullName.text.trim().isEmpty) {
+      viewModel.errorMessage = 'Nama lengkap wajib diisi.';
+      viewModel.notifyListeners();
+      return;
+    }
+
     if (isRegisterMode &&
         username.text.trim().isNotEmpty &&
         password.text.isNotEmpty) {
-      await widget.repository.save(username.text, password.text);
+      await widget.repository.save(
+        fullName.text.trim(),
+        username.text.trim(),
+        password.text,
+      );
     }
 
     final valid = await viewModel.login(username.text, password.text);
     if (!mounted || !valid) return;
+    final savedFullName = await widget.repository.fullName;
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(
-        builder: (_) => DashboardScreen(username: username.text.trim()),
+        builder: (_) => DashboardScreen(
+          fullName: savedFullName ?? username.text.trim(),
+          repository: widget.repository,
+        ),
       ),
     );
   }
@@ -203,6 +219,25 @@ class _LoginScreenState extends State<LoginScreen> {
                         style: TextStyle(color: ink.withOpacity(.62)),
                       ),
                       const SizedBox(height: 36),
+                      if (isRegisterMode) ...[
+                        const Text(
+                          'Nama lengkap',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: ink,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: fullName,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            hintText: 'contoh: Akmal Pratama',
+                            prefixIcon: Icon(Icons.badge_outlined),
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                      ],
                       const Text(
                         'Username',
                         style: TextStyle(
@@ -310,9 +345,10 @@ class _LoginScreenState extends State<LoginScreen> {
 }
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key, required this.username});
+  const DashboardScreen({super.key, required this.fullName, required this.repository});
 
-  final String username;
+  final String fullName;
+  final AuthRepository repository;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -369,7 +405,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Halo, ${widget.username}',
+                        'Halo, ${widget.fullName}',
                         style: const TextStyle(
                           color: leaf,
                           fontWeight: FontWeight.w600,
@@ -547,6 +583,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               'Kelola data login',
               () => showUpdate(context),
             ),
+            menuTile(
+              Icons.logout,
+              'Logout',
+              'Keluar dari akun',
+              () => logout(context),
+            ),
           ],
         ),
       ),
@@ -573,6 +615,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
           );
         }
       },
+    );
+  }
+
+  void logout(BuildContext context) {
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LoginScreen(repository: widget.repository, hasAccount: true),
+      ),
+      (_) => false,
     );
   }
 }
@@ -767,12 +819,8 @@ class PaymentScreen extends StatefulWidget {
   State<PaymentScreen> createState() => _PaymentScreenState();
 }
 
-enum PaymentMethod { wallet, cash }
-
 class _PaymentScreenState extends State<PaymentScreen> {
   final payment = TextEditingController();
-  PaymentMethod selectedMethod = PaymentMethod.wallet;
-  static const walletBalance = 100000;
 
   @override
   void dispose() {
@@ -780,18 +828,13 @@ class _PaymentScreenState extends State<PaymentScreen> {
     super.dispose();
   }
 
-  int get typedAmount =>
-      int.tryParse(payment.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
-
   @override
   Widget build(BuildContext context) {
     final total = widget.catalog.total;
-    final paid = selectedMethod == PaymentMethod.wallet
-        ? total
-        : typedAmount;
-    final canPay = selectedMethod == PaymentMethod.wallet
-        ? walletBalance >= total
-        : paid >= total;
+    final paid = int.tryParse(
+          payment.text.replaceAll(RegExp(r'[^0-9]'), ''),
+        ) ??
+        0;
 
     return Scaffold(
       appBar: AppBar(
@@ -800,214 +843,87 @@ class _PaymentScreenState extends State<PaymentScreen> {
         surfaceTintColor: cream,
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
+        padding: const EdgeInsets.all(24),
         children: [
           const Text(
             'Ringkasan pembelian',
             style: TextStyle(
-              fontSize: 27,
+              fontSize: 25,
               fontWeight: FontWeight.w700,
               color: ink,
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Periksa total dan pilih cara pembayaranmu.',
-            style: TextStyle(color: ink.withOpacity(.65), fontSize: 15),
           ),
           const SizedBox(height: 20),
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(22),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x12000000),
-                  blurRadius: 18,
-                  offset: Offset(0, 8),
-                ),
-              ],
+              borderRadius: BorderRadius.circular(18),
             ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Total yang harus dibayar',
-                  style: TextStyle(color: ink.withOpacity(.65)),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  formatRupiah(total),
-                  style: const TextStyle(
-                    color: ink,
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
+                summaryRow('Total transaksi', formatRupiah(total)),
+                const Divider(height: 28),
+                TextField(
+                  controller: payment,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: 'Jumlah pembayaran',
+                    prefixText: 'Rp ',
                   ),
                 ),
                 const SizedBox(height: 18),
-                const Divider(height: 1),
-                const SizedBox(height: 20),
-                const Text(
-                  'Metode pembayaran',
-                  style: TextStyle(
-                    color: ink,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                paymentOption(
-                  method: PaymentMethod.wallet,
-                  icon: Icons.account_balance_wallet_outlined,
-                  title: 'Saldo Rupa Rempah',
-                  subtitle: 'Tersedia ${formatRupiah(walletBalance)}',
-                ),
-                const SizedBox(height: 10),
-                paymentOption(
-                  method: PaymentMethod.cash,
-                  icon: Icons.payments_outlined,
-                  title: 'Tunai',
-                  subtitle: 'Masukkan nominal pembayaran',
-                ),
-                if (selectedMethod == PaymentMethod.cash) ...[
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: payment,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'Nominal tunai',
-                      hintText: 'Contoh: 100000',
-                      prefixText: 'Rp ',
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 20),
                 summaryRow(
-                  selectedMethod == PaymentMethod.wallet
-                      ? 'Sisa saldo'
-                      : 'Kembalian',
-                  selectedMethod == PaymentMethod.wallet
-                      ? walletBalance >= total
-                          ? formatRupiah(walletBalance - total)
-                          : 'Saldo tidak cukup'
-                      : paid >= total
-                          ? formatRupiah(paid - total)
-                          : 'Masih kurang ${formatRupiah(total - paid)}',
-                  valueColor: canPay ? leaf : const Color(0xFFB84A3B),
+                  'Kembalian',
+                  paid >= total ? formatRupiah(paid - total) : 'Belum cukup',
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 20),
-          FilledButton.icon(
-            onPressed: canPay ? completePayment : null,
-            icon: const Icon(Icons.lock_outline, size: 19),
-            label: const Padding(
-              padding: EdgeInsets.symmetric(vertical: 2),
-              child: Text('Konfirmasi pembayaran'),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget paymentOption({
-    required PaymentMethod method,
-    required IconData icon,
-    required String title,
-    required String subtitle,
-  }) {
-    final selected = selectedMethod == method;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: '$title, $subtitle',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => setState(() => selectedMethod = method),
-        child: Ink(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: selected ? const Color(0xFFEAF1DD) : const Color(0xFFF8F8F5),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: selected ? leaf : const Color(0xFFE2E5DE),
-              width: selected ? 1.5 : 1,
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(icon, color: selected ? leaf : ink.withOpacity(.65)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        color: ink,
-                        fontWeight: FontWeight.w700,
+          const SizedBox(height: 22),
+          FilledButton(
+            onPressed: paid >= total
+                ? () {
+                    widget.catalog.clear();
+                    showDialog(
+                      context: context,
+                      builder: (_) => AlertDialog(
+                        title: const Text('Pembayaran berhasil'),
+                        content: const Text(
+                          'Terima kasih sudah berbelanja di Rupa Rempah.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.popUntil(
+                              context,
+                              (route) => route.isFirst,
+                            ),
+                            child: const Text('Selesai'),
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      subtitle,
-                      style: TextStyle(color: ink.withOpacity(.62), fontSize: 13),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(
-                selected
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
-                color: selected ? leaf : ink.withOpacity(.35),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  void completePayment() {
-    widget.catalog.clear();
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Pembayaran berhasil'),
-        content: const Text('Terima kasih sudah berbelanja di Rupa Rempah.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.popUntil(
-              context,
-              (route) => route.isFirst,
-            ),
-            child: const Text('Selesai'),
+                    );
+                  }
+                : null,
+            child: const Text('Konfirmasi pembayaran'),
           ),
         ],
       ),
     );
   }
 
-  Widget summaryRow(String label, String value, {required Color valueColor}) {
+  Widget summaryRow(String label, String value) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Text(label, style: TextStyle(color: ink.withOpacity(.65))),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.end,
-            style: TextStyle(
-              color: valueColor,
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-            ),
+        Text(
+          value,
+          style: const TextStyle(
+            color: ink,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
           ),
         ),
       ],
@@ -1069,39 +985,72 @@ void showUpdate(BuildContext context) {
   showDialog(
     context: context,
     builder: (_) => AlertDialog(
-      title: const Text('Update User & Password'),
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.white,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+      ),
+      title: const Text(
+        'Update User & Password',
+        style: TextStyle(
+          color: ink,
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
             controller: user,
-            decoration: const InputDecoration(labelText: 'Username baru'),
+            decoration: const InputDecoration(
+              labelText: 'User',
+              prefixIcon: Icon(Icons.person_outline),
+            ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           TextField(
             controller: pass,
             obscureText: true,
-            decoration: const InputDecoration(labelText: 'Password baru'),
+            decoration: const InputDecoration(
+              labelText: 'Password',
+              prefixIcon: Icon(Icons.lock_outline),
+            ),
           ),
         ],
       ),
+      actionsPadding: const EdgeInsets.fromLTRB(24, 10, 24, 20),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Batal'),
-        ),
         FilledButton(
           onPressed: () async {
             if (user.text.isEmpty || pass.text.isEmpty) return;
-            await AuthRepository(preferences: PreferencesService())
-                .save(user.text, pass.text);
+            final repository =
+                AuthRepository(preferences: PreferencesService());
+            final savedFullName = await repository.fullName;
+            await repository.save(savedFullName ?? user.text, user.text, pass.text);
             if (!context.mounted) return;
             Navigator.pop(context);
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('Data akun berhasil diperbarui.')),
             );
           },
-          child: const Text('Simpan'),
+          style: FilledButton.styleFrom(
+            backgroundColor: leaf,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          child: const Text('Update'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          style: TextButton.styleFrom(
+            foregroundColor: ink,
+          ),
+          child: const Text('Cancel'),
         ),
       ],
     ),
