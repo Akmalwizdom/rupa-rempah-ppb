@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'data/repositories/auth_repository.dart';
 import 'data/services/preferences_service.dart';
@@ -9,6 +10,11 @@ import 'ui/features/catalog/view_models/catalog_view_model.dart';
 const ink = Color(0xFF24352B);
 const leaf = Color(0xFF3D6B4A);
 const cream = Color(0xFFF8F5ED);
+const callCenterNumber = '0856-4223-6040';
+const storeAddress =
+    'Jl. Samudra Pasai IX, Kadipiro, Kec. Banjarsari, Kota Surakarta, Jawa Tengah 57136';
+const smsMessage =
+    'Halo Rupa Rempah Manisha Solo, saya ingin memesan produk. Mohon informasinya, terima kasih.';
 
 void main() => runApp(const RupaRempahApp());
 
@@ -54,17 +60,14 @@ class _SplashScreenState extends State<SplashScreen> {
   void initState() {
     super.initState();
     Future.delayed(const Duration(seconds: 2), () async {
-      final repository =
-          AuthRepository(preferences: PreferencesService());
+      final repository = AuthRepository(preferences: PreferencesService());
       final hasAccount = await repository.hasAccount();
       if (!mounted) return;
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
-          builder: (_) => LoginScreen(
-            repository: repository,
-            hasAccount: hasAccount,
-          ),
+          builder: (_) =>
+              LoginScreen(repository: repository, hasAccount: hasAccount),
         ),
       );
     });
@@ -139,8 +142,9 @@ class _LoginScreenState extends State<LoginScreen> {
   final username = TextEditingController();
   final password = TextEditingController();
   late bool isRegisterMode = !widget.hasAccount;
-  late final AuthViewModel viewModel =
-      AuthViewModel(repository: widget.repository);
+  late final AuthViewModel viewModel = AuthViewModel(
+    repository: widget.repository,
+  );
 
   @override
   void initState() {
@@ -158,15 +162,9 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> submit() async {
-    if (isRegisterMode && fullName.text.trim().isEmpty) {
-      viewModel.errorMessage = 'Nama lengkap wajib diisi.';
-      viewModel.notifyListeners();
-      return;
-    }
+    if (isRegisterMode && !validateRegistration()) return;
 
-    if (isRegisterMode &&
-        username.text.trim().isNotEmpty &&
-        password.text.isNotEmpty) {
+    if (isRegisterMode) {
       await widget.repository.save(
         fullName.text.trim(),
         username.text.trim(),
@@ -185,6 +183,76 @@ class _LoginScreenState extends State<LoginScreen> {
           repository: widget.repository,
         ),
       ),
+    );
+  }
+
+  bool validateRegistration() {
+    final validationMessage = switch ((
+      fullName.text.trim().isEmpty,
+      username.text.trim().isEmpty,
+      password.text.isEmpty,
+    )) {
+      (true, _, _) => 'Nama lengkap wajib diisi.',
+      (_, true, _) => 'Username wajib diisi.',
+      (_, _, true) => 'Password wajib diisi.',
+      _ => null,
+    };
+
+    if (validationMessage == null) return true;
+    viewModel.showError(validationMessage);
+    return false;
+  }
+
+  void resetForm() {
+    fullName.clear();
+    username.clear();
+    password.clear();
+    viewModel.errorMessage = null;
+    if (mounted) setState(() {});
+  }
+
+  Widget buildSubmitButton(String label) {
+    return SizedBox(
+      height: 54,
+      child: FilledButton(
+        onPressed: viewModel.isLoading ? null : submit,
+        style: FilledButton.styleFrom(
+          backgroundColor: leaf,
+          fixedSize: const Size.fromHeight(54),
+          minimumSize: Size.zero,
+          maximumSize: const Size.fromHeight(54),
+          padding: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+        child: viewModel.isLoading
+            ? const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+            : Text(label),
+      ),
+    );
+  }
+
+  Widget buildResetButton() {
+    return OutlinedButton(
+      onPressed: viewModel.isLoading ? null : resetForm,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: ink,
+        fixedSize: const Size.fromHeight(54),
+        minimumSize: Size.zero,
+        maximumSize: const Size.fromHeight(54),
+        padding: EdgeInsets.zero,
+        side: const BorderSide(color: leaf),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      child: const Text('Reset'),
     );
   }
 
@@ -281,31 +349,22 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                       const SizedBox(height: 26),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 54,
-                        child: FilledButton(
-                          onPressed: viewModel.isLoading ? null : submit,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: leaf,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
-                          child: viewModel.isLoading
-                              ? const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : Text(
-                                  isRegisterMode ? 'Daftar & masuk' : 'Masuk',
-                                ),
+                      if (isRegisterMode)
+                        Row(
+                          children: [
+                            Expanded(child: buildSubmitButton('Daftar')),
+                            const SizedBox(width: 12),
+                            Expanded(child: buildResetButton()),
+                          ],
+                        )
+                      else
+                        Row(
+                          children: [
+                            Expanded(child: buildSubmitButton('Masuk')),
+                            const SizedBox(width: 12),
+                            Expanded(child: buildResetButton()),
+                          ],
                         ),
-                      ),
                       const SizedBox(height: 14),
                       Center(
                         child: TextButton(
@@ -345,7 +404,11 @@ class _LoginScreenState extends State<LoginScreen> {
 }
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key, required this.fullName, required this.repository});
+  const DashboardScreen({
+    super.key,
+    required this.fullName,
+    required this.repository,
+  });
 
   final String fullName;
   final AuthRepository repository;
@@ -380,11 +443,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         title: Semantics(
           label: 'Rupa Rempah',
           image: true,
-          child: const Icon(
-            Icons.spa_rounded,
-            color: leaf,
-            size: 29,
-          ),
+          child: const Icon(Icons.spa_rounded, color: leaf, size: 29),
         ),
         actions: [
           IconButton(
@@ -452,35 +511,55 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 110),
-                sliver: SliverGrid(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final product = visibleProducts[index];
-                      return ProductCard(
-                        product: product,
-                        quantity: catalog.quantityOf(product),
-                        onTapImage: () {
-                          catalog.add(product);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('${product.name} ditambahkan ke Total Jual.'),
-                              duration: const Duration(milliseconds: 900),
+                sliver: SliverToBoxAdapter(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final columnCount = constraints.maxWidth >= 700 ? 3 : 2;
+                      final columns = List.generate(
+                        columnCount,
+                        (_) => <Product>[],
+                      );
+                      for (
+                        var index = 0;
+                        index < visibleProducts.length;
+                        index++
+                      ) {
+                        columns[index % columnCount].add(
+                          visibleProducts[index],
+                        );
+                      }
+
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (
+                            var columnIndex = 0;
+                            columnIndex < columns.length;
+                            columnIndex++
+                          ) ...[
+                            if (columnIndex > 0) const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                children: [
+                                  for (
+                                    var productIndex = 0;
+                                    productIndex < columns[columnIndex].length;
+                                    productIndex++
+                                  ) ...[
+                                    if (productIndex > 0)
+                                      const SizedBox(height: 16),
+                                    buildProductCard(
+                                      context,
+                                      columns[columnIndex][productIndex],
+                                    ),
+                                  ],
+                                ],
+                              ),
                             ),
-                          );
-                        },
-                        onAdd: () => catalog.add(product),
-                        onRemove: () => catalog.remove(product),
-                        onTapName: () => showProduct(context, product),
+                          ],
+                        ],
                       );
                     },
-                    childCount: visibleProducts.length,
-                  ),
-                  gridDelegate:
-                      const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 230,
-                    mainAxisExtent: 300,
-                    crossAxisSpacing: 14,
-                    mainAxisSpacing: 16,
                   ),
                 ),
               ),
@@ -506,11 +585,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     onTap: catalog.itemCount == 0
                         ? null
                         : () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => PaymentScreen(catalog: catalog),
-                              ),
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => PaymentScreen(catalog: catalog),
                             ),
+                          ),
                     child: Ink(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 20,
@@ -560,6 +639,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  Widget buildProductCard(BuildContext context, Product product) {
+    return ProductCard(
+      product: product,
+      quantity: catalog.quantityOf(product),
+      onTapImage: () {
+        catalog.add(product);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${product.name} ditambahkan ke Total Jual.'),
+            duration: const Duration(milliseconds: 900),
+          ),
+        );
+      },
+      onAdd: () => catalog.add(product),
+      onRemove: () => catalog.remove(product),
+      onTapName: () => showProduct(context, product),
+    );
+  }
+
   void showMenuSheet(BuildContext context) {
     showModalBottomSheet(
       context: context,
@@ -574,9 +672,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
               ),
             ),
-            menuTile(Icons.call_outlined, 'Call Center', '0812-3456-7890'),
-            menuTile(Icons.sms_outlined, 'SMS Center', 'Kirim pesan ke Rupa Rempah'),
-            menuTile(Icons.location_on_outlined, 'Lokasi / Maps', 'Jl. Slamet Riyadi, Solo'),
+            menuTile(
+              Icons.call_outlined,
+              'Call Center',
+              callCenterNumber,
+              () => launchExternal(Uri(scheme: 'tel', path: callCenterNumber)),
+            ),
+            menuTile(
+              Icons.sms_outlined,
+              'SMS Center',
+              'Kirim pesan ke Rupa Rempah',
+              () => launchExternal(
+                Uri(
+                  scheme: 'sms',
+                  path: callCenterNumber,
+                  queryParameters: {'body': smsMessage},
+                ),
+              ),
+            ),
+            menuTile(
+              Icons.location_on_outlined,
+              'Lokasi / Maps',
+              storeAddress,
+              () => launchExternal(
+                Uri.https('www.google.com', '/maps/search/', {
+                  'api': '1',
+                  'query': 'Rumah Rempah Manisha Solo, $storeAddress',
+                }),
+              ),
+            ),
             menuTile(
               Icons.manage_accounts_outlined,
               'Update User & Password',
@@ -610,11 +734,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (action != null) {
           action();
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(subtitle)),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(subtitle)));
         }
       },
+    );
+  }
+
+  Future<void> launchExternal(Uri uri) async {
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (launched || !mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Aplikasi yang diperlukan tidak tersedia.')),
     );
   }
 
@@ -622,7 +755,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     Navigator.pushAndRemoveUntil(
       context,
       MaterialPageRoute(
-        builder: (_) => LoginScreen(repository: widget.repository, hasAccount: true),
+        builder: (_) =>
+            LoginScreen(repository: widget.repository, hasAccount: true),
       ),
       (_) => false,
     );
@@ -673,21 +807,24 @@ class ProductCard extends StatelessWidget {
                     top: Radius.circular(18),
                   ),
                   child: SizedBox(
-                    height: 160,
+                    height: 130,
                     width: double.infinity,
-                    child: Image.network(
-                      product.imageUrl,
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) {
-                        return Container(
-                          color: Color(product.accent),
-                          child: const Icon(
-                            Icons.spa_outlined,
-                            size: 48,
-                            color: Colors.white,
-                          ),
-                        );
-                      },
+                    child: ColoredBox(
+                      color: const Color(0xFFFDFCF8),
+                      child: Image.asset(
+                        product.imagePath,
+                        fit: BoxFit.contain,
+                        errorBuilder: (context, error, stackTrace) {
+                          return ColoredBox(
+                            color: Color(product.accent),
+                            child: const Icon(
+                              Icons.spa_outlined,
+                              size: 48,
+                              color: Colors.white,
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -756,10 +893,7 @@ class ProductCard extends StatelessWidget {
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      _QuantityButton(
-                        icon: Icons.remove,
-                        onPressed: onRemove,
-                      ),
+                      _QuantityButton(icon: Icons.remove, onPressed: onRemove),
                       Expanded(
                         child: Center(
                           child: Text(
@@ -772,10 +906,7 @@ class ProductCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      _QuantityButton(
-                        icon: Icons.add,
-                        onPressed: onAdd,
-                      ),
+                      _QuantityButton(icon: Icons.add, onPressed: onAdd),
                     ],
                   ),
                 ],
@@ -831,10 +962,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
   @override
   Widget build(BuildContext context) {
     final total = widget.catalog.total;
-    final paid = int.tryParse(
-          payment.text.replaceAll(RegExp(r'[^0-9]'), ''),
-        ) ??
-        0;
+    final paid =
+        int.tryParse(payment.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
 
     return Scaffold(
       appBar: AppBar(
@@ -883,32 +1012,31 @@ class _PaymentScreenState extends State<PaymentScreen> {
           ),
           const SizedBox(height: 22),
           FilledButton(
-            onPressed: paid >= total
-                ? () {
-                    widget.catalog.clear();
-                    showDialog(
-                      context: context,
-                      builder: (_) => AlertDialog(
-                        title: const Text('Pembayaran berhasil'),
-                        content: const Text(
-                          'Terima kasih sudah berbelanja di Rupa Rempah.',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.popUntil(
-                              context,
-                              (route) => route.isFirst,
-                            ),
-                            child: const Text('Selesai'),
-                          ),
-                        ],
-                      ),
-                    );
-                  }
-                : null,
+            onPressed: paid >= total ? () => confirmPayment(total, paid) : null,
             child: const Text('Konfirmasi pembayaran'),
           ),
         ],
+      ),
+    );
+  }
+
+  void confirmPayment(int total, int paid) {
+    final purchasedQuantities = {
+      for (final product in widget.catalog.products)
+        if (widget.catalog.quantityOf(product) > 0)
+          product: widget.catalog.quantityOf(product),
+    };
+    final change = paid - total;
+
+    widget.catalog.clear();
+    showDialog(
+      context: context,
+      builder: (_) => PaymentReceipt(
+        purchasedQuantities: purchasedQuantities,
+        total: total,
+        paid: paid,
+        change: change,
+        onDone: () => Navigator.popUntil(context, (route) => route.isFirst),
       ),
     );
   }
@@ -917,7 +1045,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: TextStyle(color: ink.withOpacity(.65))),
+        Expanded(
+          child: Text(
+            label,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: ink.withOpacity(.65)),
+          ),
+        ),
+        const SizedBox(width: 12),
         Text(
           value,
           style: const TextStyle(
@@ -927,6 +1062,163 @@ class _PaymentScreenState extends State<PaymentScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class PaymentReceipt extends StatelessWidget {
+  const PaymentReceipt({
+    super.key,
+    required this.purchasedQuantities,
+    required this.total,
+    required this.paid,
+    required this.change,
+    required this.onDone,
+  });
+
+  final Map<Product, int> purchasedQuantities;
+  final int total;
+  final int paid;
+  final int change;
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 420),
+        padding: const EdgeInsets.fromLTRB(24, 26, 24, 18),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(8),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x22000000),
+              blurRadius: 18,
+              offset: Offset(0, 8),
+            ),
+          ],
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Icon(Icons.receipt_long_outlined, color: leaf, size: 34),
+              const SizedBox(height: 8),
+              const Text(
+                'RUPA REMPAH MANISHA SOLO',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: ink,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: .4,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Struk pembayaran',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: ink.withOpacity(.6), fontSize: 12),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 18),
+                child: Divider(height: 1),
+              ),
+              ...purchasedQuantities.entries.map(
+                (entry) =>
+                    _ReceiptItem(product: entry.key, quantity: entry.value),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Divider(height: 1),
+              ),
+              _ReceiptTotal(label: 'Total', value: formatRupiah(total)),
+              _ReceiptTotal(label: 'Pembayaran', value: formatRupiah(paid)),
+              _ReceiptTotal(label: 'Kembalian', value: formatRupiah(change)),
+              const SizedBox(height: 18),
+              Text(
+                'Terima kasih sudah berbelanja bersama kami.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: ink.withOpacity(.7), fontSize: 12),
+              ),
+              const SizedBox(height: 14),
+              OutlinedButton(
+                onPressed: onDone,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: leaf,
+                  side: const BorderSide(color: leaf),
+                ),
+                child: const Text('Selesai'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ReceiptItem extends StatelessWidget {
+  const _ReceiptItem({required this.product, required this.quantity});
+
+  final Product product;
+  final int quantity;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Text(
+              '${product.name} x$quantity',
+              style: const TextStyle(color: ink, fontSize: 13),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            formatRupiah(product.price * quantity),
+            style: const TextStyle(
+              color: ink,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReceiptTotal extends StatelessWidget {
+  const _ReceiptTotal({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: const TextStyle(color: ink, fontSize: 13)),
+          Text(
+            value,
+            style: const TextStyle(
+              color: ink,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -988,16 +1280,10 @@ void showUpdate(BuildContext context) {
       backgroundColor: Colors.white,
       surfaceTintColor: Colors.white,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       title: const Text(
         'Update User & Password',
-        style: TextStyle(
-          color: ink,
-          fontSize: 20,
-          fontWeight: FontWeight.w700,
-        ),
+        style: TextStyle(color: ink, fontSize: 20, fontWeight: FontWeight.w700),
       ),
       titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
       content: Column(
@@ -1026,10 +1312,15 @@ void showUpdate(BuildContext context) {
         FilledButton(
           onPressed: () async {
             if (user.text.isEmpty || pass.text.isEmpty) return;
-            final repository =
-                AuthRepository(preferences: PreferencesService());
+            final repository = AuthRepository(
+              preferences: PreferencesService(),
+            );
             final savedFullName = await repository.fullName;
-            await repository.save(savedFullName ?? user.text, user.text, pass.text);
+            await repository.save(
+              savedFullName ?? user.text,
+              user.text,
+              pass.text,
+            );
             if (!context.mounted) return;
             Navigator.pop(context);
             ScaffoldMessenger.of(context).showSnackBar(
@@ -1047,9 +1338,7 @@ void showUpdate(BuildContext context) {
         ),
         TextButton(
           onPressed: () => Navigator.pop(context),
-          style: TextButton.styleFrom(
-            foregroundColor: ink,
-          ),
+          style: TextButton.styleFrom(foregroundColor: ink),
           child: const Text('Cancel'),
         ),
       ],
