@@ -55,7 +55,8 @@ class CatalogViewModel extends ChangeNotifier {
       description:
           'Kompres herbal untuk membantu memberikan sensasi rileks pada perawatan tubuh dan wajah.',
       price: 19999,
-      imagePath: 'assets/products/Herbal-Body-and-Facial-Ball-Compress-Manisha.png',
+      imagePath:
+          'assets/products/Herbal-Body-and-Facial-Ball-Compress-Manisha.png',
       accent: 0xFFA3C66C,
     ),
   ];

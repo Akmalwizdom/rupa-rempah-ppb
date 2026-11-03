@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'data/repositories/auth_repository.dart';
 import 'data/services/preferences_service.dart';
 import 'domain/models/product.dart';
+import 'domain/models/purchase.dart';
 import 'ui/features/auth/view_models/auth_view_model.dart';
 import 'ui/features/catalog/view_models/catalog_view_model.dart';
+import 'data/services/purchase_history_service.dart';
 
 const ink = Color(0xFF24352B);
 const leaf = Color(0xFF3D6B4A);
@@ -13,8 +18,7 @@ const cream = Color(0xFFF8F5ED);
 const callCenterNumber = '0856-4223-6040';
 const storeAddress =
     'Jl. Samudra Pasai IX, Kadipiro, Kec. Banjarsari, Kota Surakarta, Jawa Tengah 57136';
-const smsMessage =
-    'Halo Rupa Rempah Manisha Solo, saya ingin memesan produk. Mohon informasinya, terima kasih.';
+const smsMessage = 'Halo Rupa Rempah Manisha Solo, saya ingin pesan dong';
 
 void main() => runApp(const RupaRempahApp());
 
@@ -181,6 +185,7 @@ class _LoginScreenState extends State<LoginScreen> {
         builder: (_) => DashboardScreen(
           fullName: savedFullName ?? username.text.trim(),
           repository: widget.repository,
+          historyService: PurchaseHistoryService(),
         ),
       ),
     );
@@ -408,10 +413,12 @@ class DashboardScreen extends StatefulWidget {
     super.key,
     required this.fullName,
     required this.repository,
+    required this.historyService,
   });
 
   final String fullName;
   final AuthRepository repository;
+  final PurchaseHistoryService historyService;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -587,7 +594,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         : () => Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (_) => PaymentScreen(catalog: catalog),
+                              builder: (_) => PaymentScreen(
+                                catalog: catalog,
+                                historyService: widget.historyService,
+                              ),
                             ),
                           ),
                     child: Ink(
@@ -699,6 +709,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   'api': '1',
                   'query': 'Rumah Rempah Manisha Solo, $storeAddress',
                 }),
+              ),
+            ),
+            menuTile(
+              Icons.history,
+              'Riwayat pembelian',
+              'Lihat transaksi yang pernah dibuat',
+              () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) =>
+                      PurchaseHistoryScreen(service: widget.historyService),
+                ),
               ),
             ),
             menuTile(
@@ -942,9 +964,14 @@ class _QuantityButton extends StatelessWidget {
 }
 
 class PaymentScreen extends StatefulWidget {
-  const PaymentScreen({super.key, required this.catalog});
+  const PaymentScreen({
+    super.key,
+    required this.catalog,
+    required this.historyService,
+  });
 
   final CatalogViewModel catalog;
+  final PurchaseHistoryService historyService;
 
   @override
   State<PaymentScreen> createState() => _PaymentScreenState();
@@ -952,6 +979,7 @@ class PaymentScreen extends StatefulWidget {
 
 class _PaymentScreenState extends State<PaymentScreen> {
   final payment = TextEditingController();
+  String paymentMethod = 'Tunai';
 
   @override
   void dispose() {
@@ -983,6 +1011,19 @@ class _PaymentScreenState extends State<PaymentScreen> {
             ),
           ),
           const SizedBox(height: 20),
+          const Text(
+            'Produk yang dipilih',
+            style: TextStyle(
+              color: ink,
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 10),
+          ...selectedItems(widget.catalog).entries.map(
+            (entry) => _PaymentItem(product: entry.key, quantity: entry.value),
+          ),
+          const SizedBox(height: 18),
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
@@ -993,12 +1034,54 @@ class _PaymentScreenState extends State<PaymentScreen> {
               children: [
                 summaryRow('Total transaksi', formatRupiah(total)),
                 const Divider(height: 28),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Metode pembayaran',
+                    style: TextStyle(fontWeight: FontWeight.w700, color: ink),
+                  ),
+                ),
+                RadioListTile<String>(
+                  value: 'Tunai',
+                  groupValue: paymentMethod,
+                  onChanged: (value) => setState(() {
+                    paymentMethod = value!;
+                    payment.clear();
+                  }),
+                  title: const Text('Tunai'),
+                  secondary: const Icon(Icons.payments_outlined),
+                  contentPadding: EdgeInsets.zero,
+                ),
+                RadioListTile<String>(
+                  value: 'QRIS',
+                  groupValue: paymentMethod,
+                  onChanged: (value) => setState(() {
+                    paymentMethod = value!;
+                    payment.text = total.toString();
+                  }),
+                  title: const Text('QRIS'),
+                  secondary: const Icon(Icons.qr_code_2),
+                  contentPadding: EdgeInsets.zero,
+                ),
+                RadioListTile<String>(
+                  value: 'Transfer Bank',
+                  groupValue: paymentMethod,
+                  onChanged: (value) => setState(() {
+                    paymentMethod = value!;
+                    payment.text = total.toString();
+                  }),
+                  title: const Text('Transfer Bank'),
+                  secondary: const Icon(Icons.account_balance_outlined),
+                  contentPadding: EdgeInsets.zero,
+                ),
                 TextField(
                   controller: payment,
                   keyboardType: TextInputType.number,
                   onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    labelText: 'Jumlah pembayaran',
+                  decoration: InputDecoration(
+                    labelText: paymentMethod == 'Tunai'
+                        ? 'Jumlah pembayaran'
+                        : 'Saldo pembayaran',
                     prefixText: 'Rp ',
                   ),
                 ),
@@ -1020,22 +1103,25 @@ class _PaymentScreenState extends State<PaymentScreen> {
     );
   }
 
-  void confirmPayment(int total, int paid) {
-    final purchasedQuantities = {
-      for (final product in widget.catalog.products)
-        if (widget.catalog.quantityOf(product) > 0)
-          product: widget.catalog.quantityOf(product),
-    };
+  Future<void> confirmPayment(int total, int paid) async {
+    final purchasedQuantities = selectedItems(widget.catalog);
     final change = paid - total;
 
+    final purchase = Purchase(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      createdAt: DateTime.now(),
+      items: purchasedQuantities,
+      total: total,
+      paid: paid,
+      change: change,
+    );
+    await widget.historyService.save(purchase);
+    if (!mounted) return;
     widget.catalog.clear();
     showDialog(
       context: context,
       builder: (_) => PaymentReceipt(
-        purchasedQuantities: purchasedQuantities,
-        total: total,
-        paid: paid,
-        change: change,
+        purchase: purchase,
         onDone: () => Navigator.popUntil(context, (route) => route.isFirst),
       ),
     );
@@ -1066,20 +1152,119 @@ class _PaymentScreenState extends State<PaymentScreen> {
   }
 }
 
+Map<Product, int> selectedItems(CatalogViewModel catalog) => {
+  for (final product in catalog.products)
+    if (catalog.quantityOf(product) > 0) product: catalog.quantityOf(product),
+};
+
+class PurchaseHistoryScreen extends StatelessWidget {
+  const PurchaseHistoryScreen({super.key, required this.service});
+
+  final PurchaseHistoryService service;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Riwayat pembelian'),
+        backgroundColor: cream,
+        surfaceTintColor: cream,
+      ),
+      body: FutureBuilder<List<Purchase>>(
+        future: service.load(),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return const Center(
+              child: Text('Riwayat pembelian tidak dapat dimuat.'),
+            );
+          }
+          final purchases = snapshot.data ?? [];
+          if (purchases.isEmpty) {
+            return const Center(child: Text('Belum ada transaksi pembelian.'));
+          }
+          return ListView.separated(
+            padding: const EdgeInsets.all(20),
+            itemCount: purchases.length,
+            separatorBuilder: (context, index) => const SizedBox(height: 12),
+            itemBuilder: (context, index) {
+              final purchase = purchases[index];
+              return ListTile(
+                tileColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                title: Text(
+                  '${purchase.items.length} jenis produk',
+                  style: const TextStyle(
+                    color: ink,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  '${formatPurchaseDate(purchase.createdAt)}\n'
+                  '${formatRupiah(purchase.total)}',
+                ),
+                isThreeLine: true,
+                trailing: const Icon(Icons.chevron_right, color: leaf),
+                onTap: () => showDialog(
+                  context: context,
+                  builder: (_) => PaymentReceipt(
+                    purchase: purchase,
+                    onDone: () => Navigator.pop(context),
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+String formatPurchaseDate(DateTime date) {
+  final localDate = date.toLocal();
+  return '${localDate.day.toString().padLeft(2, '0')}/'
+      '${localDate.month.toString().padLeft(2, '0')}/'
+      '${localDate.year} ${localDate.hour.toString().padLeft(2, '0')}:'
+      '${localDate.minute.toString().padLeft(2, '0')}';
+}
+
+class _PaymentItem extends StatelessWidget {
+  const _PaymentItem({required this.product, required this.quantity});
+
+  final Product product;
+  final int quantity;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: CircleAvatar(
+        backgroundColor: Color(product.accent),
+        child: const Icon(Icons.spa_outlined, color: Colors.white),
+      ),
+      title: Text(product.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Text('$quantity x ${formatRupiah(product.price)}'),
+      trailing: Text(
+        formatRupiah(product.price * quantity),
+        style: const TextStyle(fontWeight: FontWeight.w700, color: ink),
+      ),
+    );
+  }
+}
+
 class PaymentReceipt extends StatelessWidget {
   const PaymentReceipt({
     super.key,
-    required this.purchasedQuantities,
-    required this.total,
-    required this.paid,
-    required this.change,
+    required this.purchase,
     required this.onDone,
   });
 
-  final Map<Product, int> purchasedQuantities;
-  final int total;
-  final int paid;
-  final int change;
+  final Purchase purchase;
   final VoidCallback onDone;
 
   @override
@@ -1127,7 +1312,7 @@ class PaymentReceipt extends StatelessWidget {
                 padding: EdgeInsets.symmetric(vertical: 18),
                 child: Divider(height: 1),
               ),
-              ...purchasedQuantities.entries.map(
+              ...purchase.items.entries.map(
                 (entry) =>
                     _ReceiptItem(product: entry.key, quantity: entry.value),
               ),
@@ -1135,9 +1320,18 @@ class PaymentReceipt extends StatelessWidget {
                 padding: EdgeInsets.symmetric(vertical: 12),
                 child: Divider(height: 1),
               ),
-              _ReceiptTotal(label: 'Total', value: formatRupiah(total)),
-              _ReceiptTotal(label: 'Pembayaran', value: formatRupiah(paid)),
-              _ReceiptTotal(label: 'Kembalian', value: formatRupiah(change)),
+              _ReceiptTotal(
+                label: 'Total',
+                value: formatRupiah(purchase.total),
+              ),
+              _ReceiptTotal(
+                label: 'Pembayaran',
+                value: formatRupiah(purchase.paid),
+              ),
+              _ReceiptTotal(
+                label: 'Kembalian',
+                value: formatRupiah(purchase.change),
+              ),
               const SizedBox(height: 18),
               Text(
                 'Terima kasih sudah berbelanja bersama kami.',
@@ -1145,6 +1339,12 @@ class PaymentReceipt extends StatelessWidget {
                 style: TextStyle(color: ink.withOpacity(.7), fontSize: 12),
               ),
               const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: () => printReceipt(purchase),
+                icon: const Icon(Icons.print_outlined),
+                label: const Text('Cetak struk'),
+              ),
+              const SizedBox(height: 8),
               OutlinedButton(
                 onPressed: onDone,
                 style: OutlinedButton.styleFrom(
@@ -1156,6 +1356,110 @@ class PaymentReceipt extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> printReceipt(Purchase purchase) async {
+    final document = pw.Document();
+    final receiptFormat = PdfPageFormat(
+      80 * PdfPageFormat.mm,
+      (76 + purchase.items.length * 10) * PdfPageFormat.mm,
+      marginTop: 4 * PdfPageFormat.mm,
+      marginBottom: 4 * PdfPageFormat.mm,
+      marginLeft: 4 * PdfPageFormat.mm,
+      marginRight: 4 * PdfPageFormat.mm,
+    );
+
+    document.addPage(
+      pw.MultiPage(
+        pageFormat: receiptFormat,
+        build: (_) => [
+          pw.Center(
+            child: pw.Text(
+              'Rupa Rempah Manisha Solo',
+              style: pw.TextStyle(font: pw.Font.courierBold(), fontSize: 12),
+            ),
+          ),
+          pw.SizedBox(height: 3),
+          pw.Center(
+            child: pw.Text(
+              'Struk pembayaran',
+              style: pw.TextStyle(font: pw.Font.courier(), fontSize: 10),
+            ),
+          ),
+          pw.SizedBox(height: 3),
+          pw.Text(
+            'No: ${purchase.id}',
+            style: pw.TextStyle(font: pw.Font.courier(), fontSize: 10),
+          ),
+          pw.Text(
+            'Tanggal: ${formatPurchaseDate(purchase.createdAt)}',
+            style: pw.TextStyle(font: pw.Font.courier(), fontSize: 10),
+          ),
+          pw.Divider(thickness: .6),
+          for (final entry in purchase.items.entries)
+            _printReceiptItem(entry.key, entry.value),
+          pw.Divider(thickness: .6),
+          _printReceiptTotal('Total', purchase.total),
+          _printReceiptTotal('Pembayaran', purchase.paid),
+          _printReceiptTotal('Kembalian', purchase.change),
+          pw.SizedBox(height: 8),
+          pw.Center(
+            child: pw.Text(
+              'Terima kasih sudah berbelanja',
+              style: pw.TextStyle(font: pw.Font.courier(), fontSize: 10),
+            ),
+          ),
+        ],
+      ),
+    );
+    await Printing.layoutPdf(
+      format: receiptFormat,
+      dynamicLayout: false,
+      forceCustomPrintPaper: true,
+      onLayout: (_) => document.save(),
+      name: 'struk-rupa-rempah-${purchase.id}',
+    );
+  }
+
+  pw.Widget _printReceiptItem(Product product, int quantity) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 2),
+      child: pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Expanded(
+            child: pw.Text(
+              '${product.name} x$quantity',
+              style: pw.TextStyle(font: pw.Font.courier(), fontSize: 10),
+            ),
+          ),
+          pw.SizedBox(width: 4),
+          pw.Text(
+            formatRupiah(product.price * quantity),
+            style: pw.TextStyle(font: pw.Font.courier(), fontSize: 10),
+          ),
+        ],
+      ),
+    );
+  }
+
+  pw.Widget _printReceiptTotal(String label, int value) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 1),
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children: [
+          pw.Text(
+            label,
+            style: pw.TextStyle(font: pw.Font.courier(), fontSize: 10),
+          ),
+          pw.Text(
+            formatRupiah(value),
+            style: pw.TextStyle(font: pw.Font.courierBold(), fontSize: 10),
+          ),
+        ],
       ),
     );
   }
@@ -1277,8 +1581,8 @@ void showUpdate(BuildContext context) {
   showDialog(
     context: context,
     builder: (_) => AlertDialog(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
+      backgroundColor: cream,
+      surfaceTintColor: cream,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       title: const Text(
