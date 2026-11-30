@@ -1,11 +1,20 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'data/repositories/auth_repository.dart';
+import 'data/services/database_initializer.dart'
+    if (dart.library.io) 'data/services/database_initializer_io.dart'
+    if (dart.library.js_interop) 'data/services/database_initializer_web.dart';
 import 'data/services/preferences_service.dart';
+import 'data/services/product_database_service.dart';
 import 'domain/models/product.dart';
 import 'domain/models/purchase.dart';
 import 'ui/features/auth/view_models/auth_view_model.dart';
@@ -20,7 +29,11 @@ const storeAddress =
     'Jl. Samudra Pasai IX, Kadipiro, Kec. Banjarsari, Kota Surakarta, Jawa Tengah 57136';
 const smsMessage = 'Halo Rupa Rempah Manisha Solo, saya ingin pesan dong';
 
-void main() => runApp(const RupaRempahApp());
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  initializeDatabaseFactory();
+  runApp(const RupaRempahApp());
+}
 
 class RupaRempahApp extends StatelessWidget {
   const RupaRempahApp({super.key});
@@ -436,12 +449,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final visibleProducts = catalog.products.where((product) {
-      final term = query.toLowerCase();
-      return product.name.toLowerCase().contains(term) ||
-          product.category.toLowerCase().contains(term);
-    }).toList();
-
     return Scaffold(
       extendBody: true,
       appBar: AppBar(
@@ -462,6 +469,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
       body: ListenableBuilder(
         listenable: catalog,
         builder: (context, _) {
+          if (catalog.isLoading) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (catalog.errorMessage != null) {
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.error_outline, color: leaf, size: 48),
+                  const SizedBox(height: 12),
+                  Text(catalog.errorMessage!),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: catalog.loadProducts,
+                    child: const Text('Coba lagi'),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          final visibleProducts = catalog.products.where((product) {
+            final term = query.toLowerCase();
+            return product.name.toLowerCase().contains(term) ||
+                product.category.toLowerCase().contains(term);
+          }).toList();
+
           return CustomScrollView(
             slivers: [
               SliverToBoxAdapter(
@@ -724,6 +758,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
             menuTile(
+              Icons.inventory_2_outlined,
+              'Kelola Produk',
+              'Tambah, edit, atau hapus produk',
+              () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => AdminProductScreen(
+                    onProductsChanged: catalog.loadProducts,
+                  ),
+                ),
+              ),
+            ),
+            menuTile(
               Icons.manage_accounts_outlined,
               'Update User & Password',
               'Kelola data login',
@@ -785,6 +832,74 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 }
 
+/// Menampilkan gambar produk dari beberapa sumber:
+/// - path aset (cth: `assets/products/...`) → [Image.asset]
+/// - data URI hasil upload (cth: `data:image/jpeg;base64,...`) → [Image.memory]
+/// - kosong / gagal dimuat → fallback kotas warna aksen + ikon.
+class ProductImage extends StatelessWidget {
+  const ProductImage({
+    super.key,
+    required this.imagePath,
+    required this.accent,
+    this.fit = BoxFit.contain,
+    this.iconSize = 40,
+    this.placeholder,
+  });
+
+  final String imagePath;
+  final int accent;
+  final BoxFit fit;
+  final double iconSize;
+  final Widget? placeholder;
+
+  @override
+  Widget build(BuildContext context) {
+    if (imagePath.isEmpty) return placeholder ?? _fallback();
+
+    if (imagePath.startsWith('assets/')) {
+      return Image.asset(
+        imagePath,
+        fit: fit,
+        errorBuilder: (_, _, _) => placeholder ?? _fallback(),
+      );
+    }
+
+    if (imagePath.startsWith('data:image/')) {
+      final bytes = decodeDataUri(imagePath);
+      if (bytes == null) return placeholder ?? _fallback();
+      return Image.memory(
+        bytes,
+        fit: fit,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => placeholder ?? _fallback(),
+      );
+    }
+
+    // Path tidak dikenali.
+    return placeholder ?? _fallback();
+  }
+
+  Widget _fallback() {
+    return ColoredBox(
+      color: Color(accent),
+      child: Icon(Icons.spa_outlined, size: iconSize, color: Colors.white),
+    );
+  }
+}
+
+/// Mendekode data URI `data:image/...;base64,XXXX` menjadi [Uint8List].
+Uint8List? decodeDataUri(String uri) {
+  final comma = uri.indexOf(',');
+  if (comma < 0) return null;
+  final b64 = uri.substring(comma + 1).replaceAll(RegExp(r'\s'), '');
+  if (b64.isEmpty) return null;
+  try {
+    return base64Decode(b64);
+  } catch (_) {
+    return null;
+  }
+}
+
 class ProductCard extends StatelessWidget {
   const ProductCard({
     super.key,
@@ -833,19 +948,11 @@ class ProductCard extends StatelessWidget {
                     width: double.infinity,
                     child: ColoredBox(
                       color: const Color(0xFFFDFCF8),
-                      child: Image.asset(
-                        product.imagePath,
+                      child: ProductImage(
+                        imagePath: product.imagePath,
+                        accent: product.accent,
                         fit: BoxFit.contain,
-                        errorBuilder: (context, error, stackTrace) {
-                          return ColoredBox(
-                            color: Color(product.accent),
-                            child: const Icon(
-                              Icons.spa_outlined,
-                              size: 48,
-                              color: Colors.white,
-                            ),
-                          );
-                        },
+                        iconSize: 48,
                       ),
                     ),
                   ),
@@ -1057,7 +1164,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   groupValue: paymentMethod,
                   onChanged: (value) => setState(() {
                     paymentMethod = value!;
-                    payment.text = total.toString();
+                    payment.clear();
                   }),
                   title: const Text('QRIS'),
                   secondary: const Icon(Icons.qr_code_2),
@@ -1068,34 +1175,65 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   groupValue: paymentMethod,
                   onChanged: (value) => setState(() {
                     paymentMethod = value!;
-                    payment.text = total.toString();
+                    payment.clear();
                   }),
                   title: const Text('Transfer Bank'),
                   secondary: const Icon(Icons.account_balance_outlined),
                   contentPadding: EdgeInsets.zero,
                 ),
-                TextField(
-                  controller: payment,
-                  keyboardType: TextInputType.number,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    labelText: paymentMethod == 'Tunai'
-                        ? 'Jumlah pembayaran'
-                        : 'Saldo pembayaran',
-                    prefixText: 'Rp ',
+                if (paymentMethod == 'Tunai') ...[
+                  TextField(
+                    controller: payment,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Jumlah pembayaran',
+                      prefixText: 'Rp ',
+                    ),
                   ),
-                ),
-                const SizedBox(height: 18),
-                summaryRow(
-                  'Kembalian',
-                  paid >= total ? formatRupiah(paid - total) : 'Belum cukup',
-                ),
+                  const SizedBox(height: 18),
+                  summaryRow(
+                    'Kembalian',
+                    paid >= total ? formatRupiah(paid - total) : 'Belum cukup',
+                  ),
+                ] else ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF0F5F1),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.check_circle_outline,
+                            color: leaf, size: 18),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Pembayaran tepat ${formatRupiah(total)} — tidak ada kembalian.',
+                            style: const TextStyle(
+                              color: leaf,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
           const SizedBox(height: 22),
           FilledButton(
-            onPressed: paid >= total ? () => confirmPayment(total, paid) : null,
+            onPressed: paymentMethod == 'Tunai'
+                ? (paid >= total ? () => confirmPayment(total, paid) : null)
+                : () => confirmPayment(total, total),
             child: const Text('Konfirmasi pembayaran'),
           ),
         ],
@@ -1648,4 +1786,519 @@ void showUpdate(BuildContext context) {
       ],
     ),
   );
+}
+
+
+// ── Admin Product Screen ───────────────────────────────────────────────────
+
+class AdminProductScreen extends StatefulWidget {
+  const AdminProductScreen({super.key, required this.onProductsChanged});
+
+  final VoidCallback onProductsChanged;
+
+  @override
+  State<AdminProductScreen> createState() => _AdminProductScreenState();
+}
+
+class _AdminProductScreenState extends State<AdminProductScreen> {
+  final _db = ProductDatabaseService.instance;
+  List<Product> _products = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    _products = await _db.getAll();
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _delete(Product product) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Hapus produk?'),
+        content: Text('${product.name} akan dihapus permanen.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _db.delete(product.id!);
+    widget.onProductsChanged();
+    await _load();
+  }
+
+  void _openForm({Product? product}) async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ProductFormScreen(
+          product: product,
+          onSaved: widget.onProductsChanged,
+        ),
+      ),
+    );
+    if (saved == true) await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Kelola Produk'),
+        backgroundColor: cream,
+        surfaceTintColor: cream,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.add, color: ink),
+            tooltip: 'Tambah produk',
+            onPressed: () => _openForm(),
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _products.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.inventory_2_outlined,
+                          size: 64, color: leaf),
+                      const SizedBox(height: 12),
+                      const Text('Belum ada produk.'),
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        onPressed: () => _openForm(),
+                        icon: const Icon(Icons.add),
+                        label: const Text('Tambah produk'),
+                      ),
+                    ],
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.all(20),
+                  itemCount: _products.length,
+                  separatorBuilder: (_, _idx) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) {
+                    final p = _products[index];
+                    return ListTile(
+                      tileColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      leading: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: SizedBox(
+                          width: 54,
+                          height: 54,
+                          child: ProductImage(
+                            imagePath: p.imagePath,
+                            accent: p.accent,
+                            fit: BoxFit.cover,
+                            iconSize: 26,
+                          ),
+                        ),
+                      ),
+                      title: Text(
+                        p.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, color: ink),
+                      ),
+                      subtitle: Text(
+                        '${p.category} · ${formatRupiah(p.price)}',
+                        style: TextStyle(color: ink.withOpacity(.6)),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon:
+                                const Icon(Icons.edit_outlined, color: leaf),
+                            tooltip: 'Edit',
+                            onPressed: () => _openForm(product: p),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline,
+                                color: Colors.red),
+                            tooltip: 'Hapus',
+                            onPressed: () => _delete(p),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+    );
+  }
+}
+
+// ── Product Form Screen ────────────────────────────────────────────────────
+
+class ProductFormScreen extends StatefulWidget {
+  const ProductFormScreen({
+    super.key,
+    this.product,
+    required this.onSaved,
+  });
+
+  final Product? product;
+  final VoidCallback onSaved;
+
+  @override
+  State<ProductFormScreen> createState() => _ProductFormScreenState();
+}
+
+class _ProductFormScreenState extends State<ProductFormScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _db = ProductDatabaseService.instance;
+
+  late final TextEditingController _name;
+  late final TextEditingController _category;
+  late final TextEditingController _description;
+  late final TextEditingController _price;
+
+  /// Data URI gambar hasil upload ("data:image/jpeg;base64,...").
+  /// Null berarti belum ada gambar baru yang dipilih.
+  String? _imageData;
+
+  /// Path gambar yang sudah tersimpan (aset atau data URI) saat mode edit.
+  late final String _existingImagePath;
+
+  bool _saving = false;
+  String? _imageError;
+
+  bool get _isEditing => widget.product != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.product;
+    _name = TextEditingController(text: p?.name ?? '');
+    _category = TextEditingController(text: p?.category ?? '');
+    _description = TextEditingController(text: p?.description ?? '');
+    _price =
+        TextEditingController(text: p != null ? p.price.toString() : '');
+    _existingImagePath = p?.imagePath ?? '';
+    // Saat edit, jika gambar lama hasil upload (data URI), tampilkan langsung.
+    if (_existingImagePath.startsWith('data:image/')) {
+      _imageData = _existingImagePath;
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _category.dispose();
+    _description.dispose();
+    _price.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    final imagePath = _resolveImagePath();
+    if (imagePath == null) {
+      setState(() {
+        _imageError = 'Gambar produk wajib diunggah.';
+        _saving = false;
+      });
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _imageError = null;
+    });
+
+    final product = Product(
+      id: widget.product?.id,
+      name: _name.text.trim(),
+      category: _category.text.trim(),
+      description: _description.text.trim(),
+      price: int.parse(_price.text.trim()),
+      imagePath: imagePath,
+      accent: widget.product?.accent ?? 0xFF3D6B4A,
+    );
+
+    if (_isEditing) {
+      await _db.update(product);
+    } else {
+      await _db.insert(product);
+    }
+
+    widget.onSaved();
+    if (!mounted) return;
+    Navigator.pop(context, true);
+  }
+
+  /// Menentukan path gambar yang akan disimpan:
+  /// - ada upload baru → gunakan data URI baru,
+  /// - sedang edit tanpa upload baru → pertahankan gambar lama,
+  /// - produk baru tanpa gambar → null (validasi gagal).
+  String? _resolveImagePath() {
+    if (_imageData != null && _imageData!.isNotEmpty) return _imageData;
+    if (_isEditing && _existingImagePath.isNotEmpty) return _existingImagePath;
+    return null;
+  }
+
+  bool get _hasImage =>
+      (_imageData != null && _imageData!.isNotEmpty) ||
+      (_isEditing && _existingImagePath.isNotEmpty);
+
+  Future<void> _pickImage() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.image,
+      allowMultiple: false,
+      withData: true,
+    );
+    if (result == null || result.files.isEmpty) return;
+
+    final bytes = result.files.single.bytes;
+    if (bytes == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Gagal membaca berkas gambar.')),
+      );
+      return;
+    }
+
+    final dataUri = _encodeImageToDataUri(bytes);
+    if (dataUri == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Format gambar tidak didukung.')),
+      );
+      return;
+    }
+
+    setState(() {
+      _imageData = dataUri;
+      _imageError = null;
+    });
+  }
+
+  void _clearImage() {
+    // Menghapus hanya membuang pilihan baru; saat edit tetap memakai gambar lama.
+    setState(() => _imageData = null);
+  }
+
+  /// Mengecilkan & mengompres gambar, lalu mengembalikannya sebagai data URI
+  /// agar ukurannya kecil untuk disimpan di database.
+  String? _encodeImageToDataUri(Uint8List raw) {
+    final decoded = img.decodeImage(raw);
+    if (decoded == null) return null;
+
+    const maxSide = 600;
+    img.Image resized = decoded;
+    if (decoded.width > maxSide || decoded.height > maxSide) {
+      final landscape = decoded.width >= decoded.height;
+      resized = img.copyResize(
+        decoded,
+        width: landscape ? maxSide : null,
+        height: landscape ? null : maxSide,
+      );
+    }
+
+    final jpg = img.encodeJpg(resized, quality: 82);
+    return 'data:image/jpeg;base64,${base64Encode(Uint8List.fromList(jpg))}';
+  }
+
+  Widget _buildImagePreview() {
+    final current = (_imageData != null && _imageData!.isNotEmpty)
+        ? _imageData
+        : (_isEditing ? _existingImagePath : '');
+    if (current != null && current.isNotEmpty) {
+      return ProductImage(
+        imagePath: current,
+        accent: widget.product?.accent ?? 0xFF3D6B4A,
+        fit: BoxFit.contain,
+        iconSize: 48,
+      );
+    }
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(Icons.add_photo_alternate_outlined,
+            size: 40, color: ink.withOpacity(.4)),
+        const SizedBox(height: 8),
+        Text(
+          'Pilih gambar produk',
+          style: TextStyle(color: ink.withOpacity(.5)),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_isEditing ? 'Edit Produk' : 'Tambah Produk'),
+        backgroundColor: cream,
+        surfaceTintColor: cream,
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _field(
+                controller: _name,
+                label: 'Nama produk',
+                hint: 'cth: Sabun Cair Herbal',
+                validator: (v) =>
+                    v == null || v.trim().isEmpty ? 'Wajib diisi' : null,
+              ),
+              const SizedBox(height: 16),
+              _field(
+                controller: _category,
+                label: 'Kategori',
+                hint: 'cth: Perawatan tubuh',
+                validator: (v) =>
+                    v == null || v.trim().isEmpty ? 'Wajib diisi' : null,
+              ),
+              const SizedBox(height: 16),
+              _field(
+                controller: _description,
+                label: 'Deskripsi',
+                hint: 'Jelaskan produk secara singkat',
+                maxLines: 3,
+                validator: (v) =>
+                    v == null || v.trim().isEmpty ? 'Wajib diisi' : null,
+              ),
+              const SizedBox(height: 16),
+              _field(
+                controller: _price,
+                label: 'Harga (Rp)',
+                hint: 'cth: 25000',
+                keyboardType: TextInputType.number,
+                validator: (v) {
+                  if (v == null || v.trim().isEmpty) return 'Wajib diisi';
+                  if (int.tryParse(v.trim()) == null) {
+                    return 'Masukkan angka';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 16),
+              // Unggah gambar dari lokal alih-alih mengetik path.
+              const Text('Gambar produk',
+                  style:
+                      TextStyle(fontWeight: FontWeight.w600, color: ink)),
+              const SizedBox(height: 8),
+              GestureDetector(
+                onTap: _saving ? null : _pickImage,
+                child: Container(
+                  height: 180,
+                  width: double.infinity,
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: leaf.withOpacity(.4),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: _buildImagePreview(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _saving ? null : _pickImage,
+                    icon: const Icon(Icons.upload_outlined),
+                    label: Text(_hasImage ? 'Ganti gambar' : 'Pilih gambar'),
+                  ),
+                  if (_imageData != null && _imageData!.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: _saving ? null : _clearImage,
+                      style: TextButton.styleFrom(foregroundColor: Colors.red),
+                      child: const Text('Hapus'),
+                    ),
+                  ],
+                ],
+              ),
+              if (_imageError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    _imageError!,
+                    style: const TextStyle(color: Colors.red),
+                  ),
+                ),
+              const SizedBox(height: 32),
+              SizedBox(
+                width: double.infinity,
+                height: 54,
+                child: FilledButton(
+                  onPressed: _saving ? null : _save,
+                  style: FilledButton.styleFrom(backgroundColor: leaf),
+                  child: _saving
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(
+                          _isEditing ? 'Simpan perubahan' : 'Tambah produk'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _field({
+    required TextEditingController controller,
+    required String label,
+    required String hint,
+    String? Function(String?)? validator,
+    TextInputType? keyboardType,
+    int maxLines = 1,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label,
+            style: const TextStyle(
+                fontWeight: FontWeight.w600, color: ink)),
+        const SizedBox(height: 8),
+        TextFormField(
+          controller: controller,
+          keyboardType: keyboardType,
+          maxLines: maxLines,
+          validator: validator,
+          decoration: InputDecoration(hintText: hint),
+        ),
+      ],
+    );
+  }
 }
