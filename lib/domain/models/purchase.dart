@@ -8,6 +8,9 @@ class Purchase {
     required this.total,
     required this.paid,
     required this.change,
+    this.shippingCost = 0,
+    this.shippingService,
+    this.shippingDestination,
   });
 
   final String id;
@@ -16,6 +19,11 @@ class Purchase {
   final int total;
   final int paid;
   final int change;
+  final int shippingCost;
+  final String? shippingService;
+  final String? shippingDestination;
+
+  int get subtotal => total - shippingCost;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -31,5 +39,8 @@ class Purchase {
     'total': total,
     'paid': paid,
     'change': change,
+    'shippingCost': shippingCost,
+    if (shippingService != null) 'shippingService': shippingService,
+    if (shippingDestination != null) 'shippingDestination': shippingDestination,
   };
 }

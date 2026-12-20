@@ -46,6 +46,9 @@ class PurchaseHistoryService {
         total: json['total'] as int,
         paid: json['paid'] as int,
         change: json['change'] as int,
+        shippingCost: (json['shippingCost'] as int?) ?? 0,
+        shippingService: json['shippingService'] as String?,
+        shippingDestination: json['shippingDestination'] as String?,
       );
     } on FormatException {
       return null;

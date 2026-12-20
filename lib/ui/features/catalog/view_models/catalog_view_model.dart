@@ -1,14 +1,17 @@
 import 'package:flutter/foundation.dart';
 
-import '../../../../data/services/product_database_service.dart';
+import '../../../../data/repositories/product_repository.dart';
 import '../../../../domain/models/product.dart';
 
 class CatalogViewModel extends ChangeNotifier {
-  CatalogViewModel() {
-    loadProducts();
+  CatalogViewModel({ProductRepository? repository, bool autoLoad = true})
+      : _repository = repository ?? ProductRepository() {
+    if (autoLoad) {
+      loadProducts();
+    }
   }
 
-  final _db = ProductDatabaseService.instance;
+  final ProductRepository _repository;
 
   List<Product> products = [];
   bool isLoading = true;
@@ -41,7 +44,7 @@ class CatalogViewModel extends ChangeNotifier {
     errorMessage = null;
     notifyListeners();
     try {
-      products = await _db.getAll();
+      products = await _repository.getProducts();
     } catch (e, stack) {
       debugPrint('[CatalogViewModel] Gagal memuat produk: $e\n$stack');
       errorMessage = 'Gagal memuat produk.';
