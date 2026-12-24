@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -14,20 +16,22 @@ import 'data/repositories/auth_repository.dart';
 import 'data/services/database_initializer.dart'
     if (dart.library.io) 'data/services/database_initializer_io.dart'
     if (dart.library.js_interop) 'data/services/database_initializer_web.dart';
-import 'data/services/preferences_service.dart';
 import 'data/repositories/product_repository.dart';
 import 'domain/models/product.dart';
 import 'domain/models/purchase.dart';
+import 'domain/models/app_user.dart';
 import 'ui/features/auth/view_models/auth_view_model.dart';
 import 'ui/features/catalog/view_models/catalog_view_model.dart';
 import 'data/services/purchase_history_service.dart';
 import 'data/services/midtrans_service.dart';
 import 'ui/features/payment/midtrans_core_payment_screen.dart';
 import 'data/services/rajaongkir_service.dart';
+import 'firebase_options.dart';
 
 const ink = Color(0xFF24352B);
 const leaf = Color(0xFF3D6B4A);
 const cream = Color(0xFFF8F5ED);
+const errorInk = Color(0xFFB3261E);
 const callCenterNumber = '0856-4223-6040';
 const storeAddress =
     'Jl. Samudra Pasai IX, Kadipiro, Kec. Banjarsari, Kota Surakarta, Jawa Tengah 57136';
@@ -36,11 +40,19 @@ const smsMessage = 'Halo Rupa Rempah Manisha Solo, saya ingin pesan dong';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   initializeDatabaseFactory();
-  runApp(const RupaRempahApp());
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  runApp(const RupaRempahApp(firebaseConfigured: true));
 }
 
 class RupaRempahApp extends StatelessWidget {
-  const RupaRempahApp({super.key});
+  const RupaRempahApp({
+    super.key,
+    this.firebaseConfigured = false,
+    this.repository,
+  });
+
+  final bool firebaseConfigured;
+  final AuthRepository? repository;
 
   @override
   Widget build(BuildContext context) {
@@ -64,13 +76,23 @@ class RupaRempahApp extends StatelessWidget {
           ),
         ),
       ),
-      home: const SplashScreen(),
+      home: SplashScreen(
+        firebaseConfigured: firebaseConfigured,
+        repository: repository,
+      ),
     );
   }
 }
 
 class SplashScreen extends StatefulWidget {
-  const SplashScreen({super.key});
+  const SplashScreen({
+    super.key,
+    required this.firebaseConfigured,
+    this.repository,
+  });
+
+  final bool firebaseConfigured;
+  final AuthRepository? repository;
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
@@ -80,18 +102,54 @@ class _SplashScreenState extends State<SplashScreen> {
   @override
   void initState() {
     super.initState();
-    Future.delayed(const Duration(seconds: 2), () async {
-      final repository = AuthRepository(preferences: PreferencesService());
-      final hasAccount = await repository.hasAccount();
-      if (!mounted) return;
-      Navigator.pushReplacement(
+    WidgetsBinding.instance.addPostFrameCallback((_) => _restoreSession());
+  }
+
+  Future<void> _restoreSession() async {
+    final repository = widget.repository ?? AuthRepository();
+    AppUser? user;
+    String? restoreError;
+    var redirectUserSignedIn = false;
+    try {
+      if (kIsWeb && widget.firebaseConfigured) {
+        final redirectResult = await FirebaseAuth.instance.getRedirectResult();
+        final firebaseUser = redirectResult.user;
+        if (firebaseUser != null) {
+          redirectUserSignedIn = true;
+          final idToken = await firebaseUser.getIdToken();
+          if (idToken == null || idToken.isEmpty) {
+            throw StateError('Firebase tidak mengembalikan token identitas.');
+          }
+          user = await repository.socialLogin(idToken);
+        }
+      }
+      user ??= await repository.restoreSession();
+    } catch (error) {
+      if (redirectUserSignedIn) {
+        await FirebaseAuth.instance.signOut();
+      }
+      restoreError = error.toString().replaceFirst('Exception: ', '');
+    }
+    if (!mounted) return;
+    if (user != null) {
+      _openAuthenticatedHome(
         context,
-        MaterialPageRoute(
-          builder: (_) =>
-              LoginScreen(repository: repository, hasAccount: hasAccount),
-        ),
+        user,
+        repository,
+        widget.firebaseConfigured,
       );
-    });
+      return;
+    }
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LoginScreen(
+          repository: repository,
+          firebaseConfigured: widget.firebaseConfigured,
+          initialMessage: restoreError,
+        ),
+      ),
+    );
   }
 
   @override
@@ -134,7 +192,7 @@ class _SplashScreenState extends State<SplashScreen> {
               const SizedBox(height: 8),
               Text(
                 'Racikan baik untuk hari yang lebih baik',
-                style: TextStyle(color: ink.withOpacity(.65)),
+                style: TextStyle(color: ink.withOpacity(.75)),
               ),
             ],
           ),
@@ -148,11 +206,13 @@ class LoginScreen extends StatefulWidget {
   const LoginScreen({
     super.key,
     required this.repository,
-    required this.hasAccount,
+    required this.firebaseConfigured,
+    this.initialMessage,
   });
 
   final AuthRepository repository;
-  final bool hasAccount;
+  final bool firebaseConfigured;
+  final String? initialMessage;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -162,7 +222,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final fullName = TextEditingController();
   final username = TextEditingController();
   final password = TextEditingController();
-  late bool isRegisterMode = !widget.hasAccount;
+  bool isRegisterMode = false;
   late final AuthViewModel viewModel = AuthViewModel(
     repository: widget.repository,
   );
@@ -170,7 +230,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    isRegisterMode = !widget.hasAccount;
+    viewModel.errorMessage = widget.initialMessage;
   }
 
   @override
@@ -184,28 +244,75 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> submit() async {
     if (isRegisterMode && !validateRegistration()) return;
-
-    if (isRegisterMode) {
-      await widget.repository.save(
-        fullName.text.trim(),
-        username.text.trim(),
-        password.text,
-      );
-    }
-
-    final valid = await viewModel.login(username.text, password.text);
-    if (!mounted || !valid) return;
-    final savedFullName = await widget.repository.fullName;
-    Navigator.pushReplacement(
+    final user = isRegisterMode
+        ? await viewModel.register(
+            fullName: fullName.text,
+            username: username.text,
+            password: password.text,
+          )
+        : await viewModel.login(username.text, password.text);
+    if (!mounted || user == null) return;
+    _openAuthenticatedHome(
       context,
-      MaterialPageRoute(
-        builder: (_) => DashboardScreen(
-          fullName: savedFullName ?? username.text.trim(),
-          repository: widget.repository,
-          historyService: PurchaseHistoryService(),
-        ),
-      ),
+      user,
+      widget.repository,
+      widget.firebaseConfigured,
     );
+  }
+
+  Future<void> socialLogin({required bool useGoogle}) async {
+    if (!widget.firebaseConfigured) {
+      viewModel.showError(
+        'Login sosial belum dikonfigurasi. Isi Firebase build options dan aktifkan provider di Firebase Console.',
+      );
+      return;
+    }
+    try {
+      final AuthProvider provider;
+      if (useGoogle) {
+        provider = GoogleAuthProvider();
+      } else {
+        final facebookProvider = FacebookAuthProvider();
+        if (kIsWeb) {
+          facebookProvider
+            ..addScope('email')
+            ..setCustomParameters({'display': 'popup'});
+        }
+        provider = facebookProvider;
+      }
+      final isMobileWeb =
+          kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS);
+      if (isMobileWeb && !useGoogle) {
+        await FirebaseAuth.instance.signInWithRedirect(provider);
+        return;
+      }
+      final credential = kIsWeb
+          ? await FirebaseAuth.instance.signInWithPopup(provider)
+          : await FirebaseAuth.instance.signInWithProvider(provider);
+      final idToken = await credential.user?.getIdToken();
+      if (idToken == null || idToken.isEmpty) {
+        throw Exception('Firebase tidak mengembalikan token identitas.');
+      }
+      final user = await viewModel.socialLogin(idToken);
+      if (!mounted) return;
+      if (user == null) {
+        await FirebaseAuth.instance.signOut();
+        return;
+      }
+      _openAuthenticatedHome(
+        context,
+        user,
+        widget.repository,
+        widget.firebaseConfigured,
+      );
+    } catch (error) {
+      await FirebaseAuth.instance.signOut();
+      if (mounted) {
+        viewModel.showError(error.toString().replaceFirst('Exception: ', ''));
+      }
+    }
   }
 
   bool validateRegistration() {
@@ -217,6 +324,8 @@ class _LoginScreenState extends State<LoginScreen> {
       (true, _, _) => 'Nama lengkap wajib diisi.',
       (_, true, _) => 'Username wajib diisi.',
       (_, _, true) => 'Password wajib diisi.',
+      (_, _, _) when password.text.length < 10 =>
+        'Password minimal 10 karakter.',
       _ => null,
     };
 
@@ -306,7 +415,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         isRegisterMode
                             ? 'Buat akun untuk mulai berbelanja.'
                             : 'Masuk untuk melanjutkan belanja.',
-                        style: TextStyle(color: ink.withOpacity(.62)),
+                        style: TextStyle(color: ink.withOpacity(.75)),
                       ),
                       const SizedBox(height: 36),
                       if (isRegisterMode) ...[
@@ -321,8 +430,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         TextField(
                           controller: fullName,
                           textInputAction: TextInputAction.next,
+                          textCapitalization: TextCapitalization.words,
                           decoration: const InputDecoration(
-                            hintText: 'contoh: Akmal Pratama',
+                            labelText: 'Nama lengkap',
                             prefixIcon: Icon(Icons.badge_outlined),
                           ),
                         ),
@@ -340,7 +450,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         controller: username,
                         textInputAction: TextInputAction.next,
                         decoration: const InputDecoration(
-                          hintText: 'contoh: pelanggan01',
+                          labelText: 'Username',
                           prefixIcon: Icon(Icons.person_outline),
                         ),
                       ),
@@ -356,9 +466,10 @@ class _LoginScreenState extends State<LoginScreen> {
                       TextField(
                         controller: password,
                         obscureText: true,
+                        textInputAction: TextInputAction.done,
                         onSubmitted: (_) => submit(),
                         decoration: const InputDecoration(
-                          hintText: 'Masukkan password',
+                          labelText: 'Password',
                           prefixIcon: Icon(Icons.lock_outline),
                         ),
                       ),
@@ -367,7 +478,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           padding: const EdgeInsets.only(top: 14),
                           child: Text(
                             viewModel.errorMessage!,
-                            style: const TextStyle(color: Colors.red),
+                            style: const TextStyle(color: errorInk),
                           ),
                         ),
                       const SizedBox(height: 26),
@@ -390,12 +501,14 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(height: 14),
                       Center(
                         child: TextButton(
-                          onPressed: () {
-                            setState(() {
-                              isRegisterMode = !isRegisterMode;
-                              viewModel.errorMessage = null;
-                            });
-                          },
+                          onPressed: viewModel.isLoading
+                              ? null
+                              : () {
+                                  setState(() {
+                                    isRegisterMode = !isRegisterMode;
+                                    viewModel.errorMessage = null;
+                                  });
+                                },
                           child: Text(
                             isRegisterMode
                                 ? 'Sudah punya akun? Masuk'
@@ -403,13 +516,58 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 2),
+                      if (!isRegisterMode) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            const Expanded(child: Divider()),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              child: Text(
+                                'atau masuk dengan',
+                                style: TextStyle(
+                                  color: ink.withOpacity(.75),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                            const Expanded(child: Divider()),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: viewModel.isLoading
+                                    ? null
+                                    : () => socialLogin(useGoogle: true),
+                                icon: const Icon(Icons.g_mobiledata),
+                                label: const Text('Google'),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: viewModel.isLoading
+                                    ? null
+                                    : () => socialLogin(useGoogle: false),
+                                icon: const Icon(Icons.facebook),
+                                label: const Text('Facebook'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 10),
                       Center(
                         child: Text(
-                          'Data login tersimpan di perangkat ini.',
+                          'Akun dan sesi dikelola oleh server.',
                           style: TextStyle(
                             fontSize: 12,
-                            color: ink.withOpacity(.52),
+                            color: ink.withOpacity(.75),
                           ),
                         ),
                       ),
@@ -425,17 +583,69 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
+void _openAuthenticatedHome(
+  BuildContext context,
+  AppUser user,
+  AuthRepository repository,
+  bool firebaseConfigured,
+) {
+  final navigator = Navigator.of(context);
+  final historyService = PurchaseHistoryService();
+  navigator.pushReplacement(
+    MaterialPageRoute(
+      builder: (_) => DashboardScreen(
+        user: user,
+        repository: repository,
+        historyService: historyService,
+        firebaseConfigured: firebaseConfigured,
+      ),
+    ),
+  );
+}
+
+Future<void> _logout(
+  NavigatorState navigator,
+  AuthRepository repository,
+  bool firebaseConfigured,
+) async {
+  String? logoutError;
+  try {
+    await repository.logout();
+  } catch (error) {
+    logoutError = error.toString().replaceFirst('Exception: ', '');
+  }
+  if (firebaseConfigured) {
+    try {
+      await FirebaseAuth.instance.signOut();
+    } catch (error) {
+      logoutError ??= error.toString().replaceFirst('Exception: ', '');
+    }
+  }
+  navigator.pushAndRemoveUntil(
+    MaterialPageRoute(
+      builder: (_) => LoginScreen(
+        repository: repository,
+        firebaseConfigured: firebaseConfigured,
+        initialMessage: logoutError,
+      ),
+    ),
+    (_) => false,
+  );
+}
+
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
     super.key,
-    required this.fullName,
+    required this.user,
     required this.repository,
     required this.historyService,
+    required this.firebaseConfigured,
   });
 
-  final String fullName;
+  final AppUser user;
   final AuthRepository repository;
   final PurchaseHistoryService historyService;
+  final bool firebaseConfigured;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -444,6 +654,13 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   final catalog = CatalogViewModel();
   String query = '';
+  late AppUser _user;
+
+  @override
+  void initState() {
+    super.initState();
+    _user = widget.user;
+  }
 
   @override
   void dispose() {
@@ -465,6 +682,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Bantuan dan akun',
             onPressed: () => showMenuSheet(context),
             icon: const Icon(Icons.more_horiz, color: ink),
           ),
@@ -509,7 +727,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Halo, ${widget.fullName}',
+                        'Halo, ${_user.fullName}',
                         style: const TextStyle(
                           color: leaf,
                           fontWeight: FontWeight.w600,
@@ -528,6 +746,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       TextField(
                         onChanged: (value) => setState(() => query = value),
                         decoration: const InputDecoration(
+                          labelText: 'Cari produk',
                           hintText: 'Cari produk atau kategori',
                           prefixIcon: Icon(Icons.search),
                         ),
@@ -546,7 +765,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                           Text(
                             '${visibleProducts.length} produk',
-                            style: TextStyle(color: ink.withOpacity(.55)),
+                            style: TextStyle(color: ink.withOpacity(.75)),
                           ),
                         ],
                       ),
@@ -571,6 +790,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ) {
                         columns[index % columnCount].add(
                           visibleProducts[index],
+                        );
+                      }
+
+                      if (visibleProducts.isEmpty) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 54),
+                          child: Column(
+                            children: [
+                              const Icon(
+                                Icons.inventory_2_outlined,
+                                color: leaf,
+                                size: 44,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                query.isEmpty
+                                    ? 'Belum ada produk di katalog.'
+                                    : 'Produk tidak ditemukan.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: ink,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (query.isNotEmpty)
+                                TextButton(
+                                  onPressed: () => setState(() => query = ''),
+                                  child: const Text('Hapus pencarian'),
+                                ),
+                            ],
+                          ),
                         );
                       }
 
@@ -635,6 +885,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               builder: (_) => PaymentScreen(
                                 catalog: catalog,
                                 historyService: widget.historyService,
+                                repository: widget.repository,
                               ),
                             ),
                           ),
@@ -762,29 +1013,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
             menuTile(
-              Icons.inventory_2_outlined,
-              'Kelola Produk',
-              'Tambah, edit, atau hapus produk',
-              () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => AdminProductScreen(
-                    onProductsChanged: catalog.loadProducts,
-                  ),
-                ),
-              ),
-            ),
-            menuTile(
               Icons.manage_accounts_outlined,
-              'Update User & Password',
-              'Kelola data login',
-              () => showUpdate(context),
+              'Perbarui akun',
+              'Ubah nama, username, atau password',
+              () async {
+                final updated = await showUpdate(
+                  context,
+                  widget.repository,
+                  _user,
+                );
+                if (updated != null && mounted) {
+                  setState(() => _user = updated);
+                }
+              },
             ),
             menuTile(
               Icons.logout,
               'Logout',
               'Keluar dari akun',
-              () => logout(context),
+              () => _logout(
+                Navigator.of(context),
+                widget.repository,
+                widget.firebaseConfigured,
+              ),
             ),
           ],
         ),
@@ -821,17 +1072,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Aplikasi yang diperlukan tidak tersedia.')),
-    );
-  }
-
-  void logout(BuildContext context) {
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(
-        builder: (_) =>
-            LoginScreen(repository: widget.repository, hasAccount: true),
-      ),
-      (_) => false,
     );
   }
 }
@@ -1079,10 +1319,12 @@ class PaymentScreen extends StatefulWidget {
     super.key,
     required this.catalog,
     required this.historyService,
+    required this.repository,
   });
 
   final CatalogViewModel catalog;
   final PurchaseHistoryService historyService;
+  final AuthRepository repository;
 
   @override
   State<PaymentScreen> createState() => _PaymentScreenState();
@@ -1168,7 +1410,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   final destinationQuery = TextEditingController();
   final RajaOngkirService _rajaOngkir = RajaOngkirService();
-  final MidtransService _midtrans = MidtransService();
+  late final MidtransService _midtrans = MidtransService(
+    tokenProvider: () => widget.repository.token,
+  );
   Timer? _searchDebounce;
   bool isCreatingMidtrans = false;
 
@@ -1845,7 +2089,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                                 : Icons.radio_button_off,
                             color: isSelected
                                 ? leaf
-                                : ink.withValues(alpha: 0.45),
+                                : ink.withValues(alpha: 0.7),
                             size: 20,
                           ),
                           const SizedBox(width: 12),
@@ -1985,7 +2229,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                                   : Icons.radio_button_off,
                               color: isSelected
                                   ? leaf
-                                  : ink.withValues(alpha: 0.45),
+                                  : ink.withValues(alpha: 0.7),
                               size: 20,
                             ),
                             const SizedBox(width: 12),
@@ -2016,7 +2260,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                               _channelIcon(type),
                               color: isSelected
                                   ? leaf
-                                  : ink.withValues(alpha: 0.55),
+                                  : ink.withValues(alpha: 0.7),
                               size: 20,
                             ),
                           ],
@@ -2055,6 +2299,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         destinationId: selectedDestination!.id,
         courier: selectedCourier,
         shippingService: selectedShipping!.service,
+        destination: selectedDestination!.label,
       );
 
       final channelLabel = _paymentChannels.firstWhere(
@@ -2070,15 +2315,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
             channelLabel: channelLabel,
             midtrans: _midtrans,
             formatRupiah: formatRupiah,
+            historyService: widget.historyService,
           ),
         ),
       );
       if (paid == true && mounted) {
-        await confirmPayment(
-          charge.grossAmount,
-          charge.grossAmount,
-          shippingCost: charge.shippingCost,
-        );
+        await confirmPayment(charge);
       }
     } catch (e) {
       if (!mounted) return;
@@ -2090,22 +2332,22 @@ class _PaymentScreenState extends State<PaymentScreen> {
     }
   }
 
-  Future<void> confirmPayment(int total, int paid, {int? shippingCost}) async {
+  Future<void> confirmPayment(MidtransChargeResponse charge) async {
     final purchasedQuantities = selectedItems(widget.catalog);
-    final change = paid - total;
 
     final purchase = Purchase(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      id: charge.orderId,
+      saleId: charge.saleId,
       createdAt: DateTime.now(),
       items: purchasedQuantities,
-      total: total,
-      paid: paid,
-      change: change,
-      shippingCost: shippingCost ?? selectedShipping?.cost ?? 0,
+      total: charge.grossAmount,
+      paid: charge.grossAmount,
+      change: 0,
+      shippingCost: charge.shippingCost,
       shippingService: selectedShipping?.displayLabel,
       shippingDestination: selectedDestination?.label,
+      paymentStatus: 'settlement',
     );
-    await widget.historyService.save(purchase);
     if (!mounted) return;
     widget.catalog.clear();
     showDialog(
@@ -2125,7 +2367,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
           child: Text(
             label,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: ink.withOpacity(.65)),
+            style: TextStyle(color: ink.withOpacity(.75)),
           ),
         ),
         const SizedBox(width: 12),
@@ -2147,10 +2389,54 @@ Map<Product, int> selectedItems(CatalogViewModel catalog) => {
     if (catalog.quantityOf(product) > 0) product: catalog.quantityOf(product),
 };
 
-class PurchaseHistoryScreen extends StatelessWidget {
+class PurchaseHistoryScreen extends StatefulWidget {
   const PurchaseHistoryScreen({super.key, required this.service});
 
   final PurchaseHistoryService service;
+
+  @override
+  State<PurchaseHistoryScreen> createState() => _PurchaseHistoryScreenState();
+}
+
+class _PurchaseHistoryScreenState extends State<PurchaseHistoryScreen> {
+  late Future<List<Purchase>> _history = widget.service.load();
+
+  Future<void> _reload() async {
+    setState(() => _history = widget.service.load());
+    await _history;
+  }
+
+  Future<void> _uploadProof(Purchase purchase) async {
+    final selected = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp', 'pdf'],
+      withData: true,
+    );
+    if (selected == null || selected.files.isEmpty) return;
+    final file = selected.files.single;
+    if (file.bytes == null || file.bytes!.isEmpty || purchase.saleId == null) {
+      _showMessage('File tidak dapat dibaca untuk transaksi ini.');
+      return;
+    }
+    try {
+      await widget.service.uploadProof(
+        saleId: purchase.saleId!,
+        fileName: file.name,
+        bytes: file.bytes!,
+      );
+      if (!mounted) return;
+      await _reload();
+      _showMessage('Bukti pembayaran terkirim untuk diperiksa admin.');
+    } catch (error) {
+      _showMessage(error.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2159,61 +2445,137 @@ class PurchaseHistoryScreen extends StatelessWidget {
         title: const Text('Riwayat pembelian'),
         backgroundColor: cream,
         surfaceTintColor: cream,
+        actions: [
+          IconButton(
+            tooltip: 'Muat ulang riwayat',
+            onPressed: _reload,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
       ),
       body: FutureBuilder<List<Purchase>>(
-        future: service.load(),
+        future: _history,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
           if (snapshot.hasError) {
-            return const Center(
-              child: Text('Riwayat pembelian tidak dapat dimuat.'),
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('Riwayat pembelian tidak dapat dimuat.'),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: _reload,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Coba lagi'),
+                    ),
+                  ],
+                ),
+              ),
             );
           }
           final purchases = snapshot.data ?? [];
           if (purchases.isEmpty) {
             return const Center(child: Text('Belum ada transaksi pembelian.'));
           }
-          return ListView.separated(
-            padding: const EdgeInsets.all(20),
-            itemCount: purchases.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 12),
-            itemBuilder: (context, index) {
-              final purchase = purchases[index];
-              return ListTile(
-                tileColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                title: Text(
-                  '${purchase.items.length} jenis produk',
-                  style: const TextStyle(
-                    color: ink,
-                    fontWeight: FontWeight.w700,
+          return RefreshIndicator(
+            onRefresh: _reload,
+            child: ListView.separated(
+              padding: const EdgeInsets.all(20),
+              itemCount: purchases.length,
+              separatorBuilder: (context, index) => const SizedBox(height: 12),
+              itemBuilder: (context, index) {
+                final purchase = purchases[index];
+                return ListTile(
+                  tileColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
                   ),
-                ),
-                subtitle: Text(
-                  '${formatPurchaseDate(purchase.createdAt)}\n'
-                  '${formatRupiah(purchase.total)}',
-                ),
-                isThreeLine: true,
-                trailing: const Icon(Icons.chevron_right, color: leaf),
-                onTap: () => showDialog(
-                  context: context,
-                  builder: (_) => PaymentReceipt(
-                    purchase: purchase,
-                    onDone: () => Navigator.pop(context),
+                  title: Text(
+                    '${purchase.items.length} jenis produk',
+                    style: const TextStyle(
+                      color: ink,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
-              );
-            },
+                  subtitle: Text(
+                    '${formatPurchaseDate(purchase.createdAt)}\n'
+                    '${formatRupiah(purchase.total)} · '
+                    '${_paymentStatusLabel(purchase.paymentStatus)}'
+                    '${purchase.hasProof ? ' · Bukti terkirim' : ''}',
+                  ),
+                  isThreeLine: true,
+                  trailing:
+                      purchase.paymentStatus == 'pending' ||
+                          purchase.paymentStatus == 'proof_rejected'
+                      ? IconButton(
+                          tooltip: purchase.hasProof
+                              ? purchase.paymentStatus == 'proof_rejected'
+                                    ? 'Unggah ulang bukti pembayaran'
+                                    : 'Bukti menunggu pemeriksaan'
+                              : 'Unggah bukti pembayaran',
+                          onPressed:
+                              purchase.hasProof &&
+                                  purchase.paymentStatus != 'proof_rejected'
+                              ? null
+                              : () => _uploadProof(purchase),
+                          icon: Icon(
+                            purchase.hasProof
+                                ? Icons.hourglass_top
+                                : Icons.upload_file_outlined,
+                            color: leaf,
+                          ),
+                        )
+                      : const Icon(Icons.chevron_right, color: leaf),
+                  onTap:
+                      purchase.paymentStatus == 'pending' ||
+                          purchase.paymentStatus == 'proof_rejected'
+                      ? () => showDialog<void>(
+                          context: context,
+                          builder: (_) => AlertDialog(
+                            title: const Text('Pembayaran menunggu'),
+                            content: Text(
+                              purchase.paymentStatus == 'proof_rejected'
+                                  ? 'Bukti sebelumnya ditolak. Unggah bukti pembayaran yang benar.'
+                                  : purchase.hasProof
+                                  ? 'Bukti pembayaran sudah dikirim dan sedang menunggu pemeriksaan admin.'
+                                  : 'Transaksi ini belum lunas. Unggah bukti pembayaran setelah melakukan transfer.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text('Tutup'),
+                              ),
+                            ],
+                          ),
+                        )
+                      : () => showDialog(
+                          context: context,
+                          builder: (_) => PaymentReceipt(
+                            purchase: purchase,
+                            onDone: () => Navigator.pop(context),
+                          ),
+                        ),
+                );
+              },
+            ),
           );
         },
       ),
     );
   }
 }
+
+String _paymentStatusLabel(String status) => switch (status) {
+  'settlement' || 'capture' || 'manual_paid' => 'Lunas',
+  'pending' => 'Menunggu pembayaran',
+  'proof_rejected' => 'Bukti ditolak',
+  _ => status,
+};
 
 String formatPurchaseDate(DateTime date) {
   final localDate = date.toLocal();
@@ -2306,7 +2668,7 @@ class PaymentReceipt extends StatelessWidget {
               Text(
                 'Struk pembayaran',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: ink.withOpacity(.6), fontSize: 12),
+                style: TextStyle(color: ink.withOpacity(.75), fontSize: 12),
               ),
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 18),
@@ -2346,7 +2708,7 @@ class PaymentReceipt extends StatelessWidget {
               Text(
                 'Terima kasih sudah berbelanja bersama kami.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: ink.withOpacity(.7), fontSize: 12),
+                style: TextStyle(color: ink.withOpacity(.75), fontSize: 12),
               ),
               const SizedBox(height: 14),
               FilledButton.icon(
@@ -2574,7 +2936,7 @@ void showProduct(BuildContext context, Product product) {
           const SizedBox(height: 16),
           Text(
             product.description,
-            style: TextStyle(color: ink.withOpacity(.72), height: 1.5),
+            style: TextStyle(color: ink.withOpacity(.75), height: 1.5),
           ),
           const SizedBox(height: 18),
           Text(
@@ -2591,80 +2953,147 @@ void showProduct(BuildContext context, Product product) {
   );
 }
 
-void showUpdate(BuildContext context) {
-  final user = TextEditingController();
-  final pass = TextEditingController();
-
-  showDialog(
+Future<AppUser?> showUpdate(
+  BuildContext context,
+  AuthRepository repository,
+  AppUser account,
+) async {
+  final parentContext = context;
+  final name = TextEditingController(text: account.fullName);
+  final username = TextEditingController(text: account.username);
+  final currentPassword = TextEditingController();
+  final newPassword = TextEditingController();
+  String? errorMessage;
+  var isSaving = false;
+  final updatedAccount = await showDialog<AppUser>(
     context: context,
-    builder: (_) => AlertDialog(
-      backgroundColor: cream,
-      surfaceTintColor: cream,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      title: const Text(
-        'Update User & Password',
-        style: TextStyle(color: ink, fontSize: 20, fontWeight: FontWeight.w700),
-      ),
-      titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: user,
-            decoration: const InputDecoration(
-              labelText: 'User',
-              prefixIcon: Icon(Icons.person_outline),
-            ),
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (context, setDialogState) => AlertDialog(
+        backgroundColor: cream,
+        surfaceTintColor: cream,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text(
+          'Perbarui akun',
+          style: TextStyle(
+            color: ink,
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
           ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: pass,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'Password',
-              prefixIcon: Icon(Icons.lock_outline),
-            ),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: name,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(labelText: 'Nama lengkap'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: username,
+                decoration: const InputDecoration(labelText: 'Username'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: currentPassword,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Password saat ini (jika mengganti password)',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: newPassword,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Password baru (opsional, minimal 10 karakter)',
+                ),
+              ),
+              if (errorMessage != null) ...[
+                const SizedBox(height: 12),
+                Text(errorMessage!, style: const TextStyle(color: errorInk)),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: isSaving ? null : () => Navigator.pop(dialogContext),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: isSaving
+                ? null
+                : () async {
+                    if (name.text.trim().isEmpty ||
+                        username.text.trim().length < 3) {
+                      setDialogState(
+                        () => errorMessage = 'Nama dan username wajib diisi.',
+                      );
+                      return;
+                    }
+                    if (newPassword.text.isNotEmpty &&
+                        newPassword.text.length < 10) {
+                      setDialogState(
+                        () =>
+                            errorMessage = 'Password baru minimal 10 karakter.',
+                      );
+                      return;
+                    }
+                    setDialogState(() {
+                      errorMessage = null;
+                      isSaving = true;
+                    });
+                    try {
+                      final updated = await repository.updateAccount(
+                        fullName: name.text,
+                        username: username.text,
+                        currentPassword: currentPassword.text,
+                        newPassword: newPassword.text,
+                      );
+                      if (dialogContext.mounted) {
+                        Navigator.pop(dialogContext, updated);
+                      }
+                      if (parentContext.mounted) {
+                        ScaffoldMessenger.of(parentContext).showSnackBar(
+                          const SnackBar(
+                            content: Text('Data akun berhasil diperbarui.'),
+                          ),
+                        );
+                      }
+                    } catch (error) {
+                      setDialogState(() {
+                        errorMessage = error.toString().replaceFirst(
+                          'Exception: ',
+                          '',
+                        );
+                        isSaving = false;
+                      });
+                    }
+                  },
+            style: FilledButton.styleFrom(backgroundColor: leaf),
+            child: isSaving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Text('Simpan'),
           ),
         ],
       ),
-      actionsPadding: const EdgeInsets.fromLTRB(24, 10, 24, 20),
-      actions: [
-        FilledButton(
-          onPressed: () async {
-            if (user.text.isEmpty || pass.text.isEmpty) return;
-            final repository = AuthRepository(
-              preferences: PreferencesService(),
-            );
-            final savedFullName = await repository.fullName;
-            await repository.save(
-              savedFullName ?? user.text,
-              user.text,
-              pass.text,
-            );
-            if (!context.mounted) return;
-            Navigator.pop(context);
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Data akun berhasil diperbarui.')),
-            );
-          },
-          style: FilledButton.styleFrom(
-            backgroundColor: leaf,
-            foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-          child: const Text('Update'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          style: TextButton.styleFrom(foregroundColor: ink),
-          child: const Text('Cancel'),
-        ),
-      ],
     ),
   );
+  name.dispose();
+  username.dispose();
+  currentPassword.dispose();
+  newPassword.dispose();
+  return updatedAccount;
 }
 
 // ── Admin Product Screen ───────────────────────────────────────────────────
@@ -2682,6 +3111,7 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
   final _productRepository = ProductRepository();
   List<Product> _products = [];
   bool _loading = true;
+  String? _errorMessage;
 
   @override
   void initState() {
@@ -2690,9 +3120,23 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
-    _products = await _productRepository.getProducts();
-    if (mounted) setState(() => _loading = false);
+    setState(() {
+      _loading = true;
+      _errorMessage = null;
+    });
+    try {
+      final products = await _productRepository.getProducts();
+      if (mounted) setState(() => _products = products);
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () =>
+              _errorMessage = error.toString().replaceFirst('Exception: ', ''),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   Future<void> _delete(Product product) async {
@@ -2708,16 +3152,26 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            style: FilledButton.styleFrom(backgroundColor: errorInk),
             child: const Text('Hapus'),
           ),
         ],
       ),
     );
     if (confirmed != true) return;
-    await _productRepository.deleteProduct(product.id!);
-    widget.onProductsChanged();
-    await _load();
+    try {
+      await _productRepository.deleteProduct(product.id!);
+      widget.onProductsChanged();
+      await _load();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(error.toString().replaceFirst('Exception: ', '')),
+          ),
+        );
+      }
+    }
   }
 
   void _openForm({Product? product}) async {
@@ -2750,6 +3204,27 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
+          : _errorMessage != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Produk tidak dapat dimuat: $_errorMessage',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: _load,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Coba lagi'),
+                    ),
+                  ],
+                ),
+              ),
+            )
           : _products.isEmpty
           ? Center(
               child: Column(
@@ -2802,7 +3277,7 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                   ),
                   subtitle: Text(
                     '${p.category} · ${formatRupiah(p.price)}',
-                    style: TextStyle(color: ink.withOpacity(.6)),
+                    style: TextStyle(color: ink.withOpacity(.75)),
                   ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -2813,10 +3288,7 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                         onPressed: () => _openForm(product: p),
                       ),
                       IconButton(
-                        icon: const Icon(
-                          Icons.delete_outline,
-                          color: Colors.red,
-                        ),
+                        icon: const Icon(Icons.delete_outline, color: errorInk),
                         tooltip: 'Hapus',
                         onPressed: () => _delete(p),
                       ),
@@ -2859,6 +3331,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
 
   bool _saving = false;
   String? _imageError;
+  String? _saveError;
 
   bool get _isEditing => widget.product != null;
 
@@ -2901,27 +3374,37 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     setState(() {
       _saving = true;
       _imageError = null;
+      _saveError = null;
     });
 
-    final product = Product(
-      id: widget.product?.id,
-      name: _name.text.trim(),
-      category: _category.text.trim(),
-      description: _description.text.trim(),
-      price: int.parse(_price.text.trim()),
-      imagePath: imagePath,
-      accent: widget.product?.accent ?? 0xFF3D6B4A,
-    );
+    try {
+      final product = Product(
+        id: widget.product?.id,
+        name: _name.text.trim(),
+        category: _category.text.trim(),
+        description: _description.text.trim(),
+        price: int.parse(_price.text.trim()),
+        imagePath: imagePath,
+        accent: widget.product?.accent ?? 0xFF3D6B4A,
+      );
 
-    if (_isEditing) {
-      await _productRepository.updateProduct(product);
-    } else {
-      await _productRepository.addProduct(product);
+      if (_isEditing) {
+        await _productRepository.updateProduct(product);
+      } else {
+        await _productRepository.addProduct(product);
+      }
+
+      widget.onSaved();
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _saveError = error.toString().replaceFirst('Exception: ', '');
+        });
+      }
     }
-
-    widget.onSaved();
-    if (!mounted) return;
-    Navigator.pop(context, true);
   }
 
   /// Menentukan path gambar yang akan disimpan:
@@ -3014,12 +3497,12 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
         Icon(
           Icons.add_photo_alternate_outlined,
           size: 40,
-          color: ink.withOpacity(.4),
+          color: ink.withOpacity(.75),
         ),
         const SizedBox(height: 8),
         Text(
           'Pilih gambar produk',
-          style: TextStyle(color: ink.withOpacity(.5)),
+          style: TextStyle(color: ink.withOpacity(.75)),
         ),
       ],
     );
@@ -3085,18 +3568,23 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                 style: TextStyle(fontWeight: FontWeight.w600, color: ink),
               ),
               const SizedBox(height: 8),
-              GestureDetector(
-                onTap: _saving ? null : _pickImage,
-                child: Container(
-                  height: 180,
-                  width: double.infinity,
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: leaf.withOpacity(.4), width: 1.5),
+              Semantics(
+                button: true,
+                label: 'Pilih gambar produk',
+                child: InkWell(
+                  onTap: _saving ? null : _pickImage,
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    height: 180,
+                    width: double.infinity,
+                    clipBehavior: Clip.antiAlias,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: leaf, width: 1.5),
+                    ),
+                    child: _buildImagePreview(),
                   ),
-                  child: _buildImagePreview(),
                 ),
               ),
               const SizedBox(height: 10),
@@ -3111,7 +3599,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                     const SizedBox(width: 8),
                     TextButton(
                       onPressed: _saving ? null : _clearImage,
-                      style: TextButton.styleFrom(foregroundColor: Colors.red),
+                      style: TextButton.styleFrom(foregroundColor: errorInk),
                       child: const Text('Hapus'),
                     ),
                   ],
@@ -3122,7 +3610,15 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     _imageError!,
-                    style: const TextStyle(color: Colors.red),
+                    style: const TextStyle(color: errorInk),
+                  ),
+                ),
+              if (_saveError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    _saveError!,
+                    style: const TextStyle(color: errorInk),
                   ),
                 ),
               const SizedBox(height: 32),

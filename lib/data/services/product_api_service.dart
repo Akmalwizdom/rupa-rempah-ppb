@@ -1,32 +1,44 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/product_api_model.dart';
+import 'api_config.dart';
+import 'session_token_store.dart';
 
 class ProductApiService {
   ProductApiService({
     http.Client? client,
     String? baseUrl,
-  })  : _client = client ?? http.Client(),
-        baseUrl = baseUrl ?? defaultBaseUrl;
+    SessionTokenStore? tokenStore,
+  }) : _client = client ?? http.Client(),
+       baseUrl = baseUrl ?? defaultBaseUrl,
+       _tokenStore = tokenStore ?? const SessionTokenStore();
 
-  /// Web/Desktop pakai localhost; Android Emulator pakai 10.0.2.2.
-  static String get defaultBaseUrl {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2/rupa_rempah/api/products.php';
-    }
-    return 'http://localhost/rupa_rempah/api/products.php';
-  }
+  static String get defaultBaseUrl => '${ApiConfig.baseUrl}/products.php';
 
   final http.Client _client;
   final String baseUrl;
+  final SessionTokenStore _tokenStore;
 
   Uri get _uri => Uri.parse(baseUrl);
 
+  Future<Map<String, String>> _authorizedHeaders() async {
+    final token = await _tokenStore.read();
+    if (token == null || token.isEmpty) {
+      throw Exception('Sesi admin berakhir. Silakan masuk kembali.');
+    }
+    return {
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+    };
+  }
+
   Future<List<ProductApiModel>> fetchProducts() async {
-    final response = await _client.get(_uri).timeout(const Duration(seconds: 10));
+    final response = await _client
+        .get(_uri)
+        .timeout(const Duration(seconds: 10));
     if (response.statusCode != 200) {
       throw Exception('HTTP ${response.statusCode}: gagal memuat produk');
     }
@@ -35,8 +47,8 @@ class ProductApiService {
     final List<dynamic> list = decoded is List
         ? decoded
         : (decoded is Map<String, dynamic> && decoded['data'] is List
-            ? decoded['data'] as List<dynamic>
-            : throw Exception('Format respons API tidak valid'));
+              ? decoded['data'] as List<dynamic>
+              : throw Exception('Format respons API tidak valid'));
 
     return list
         .map((item) => ProductApiModel.fromJson(item as Map<String, dynamic>))
@@ -47,7 +59,7 @@ class ProductApiService {
     final response = await _client
         .post(
           _uri,
-          headers: const {'Content-Type': 'application/json'},
+          headers: await _authorizedHeaders(),
           body: jsonEncode(product.toJson()),
         )
         .timeout(const Duration(seconds: 10));
@@ -65,7 +77,7 @@ class ProductApiService {
     final response = await _client
         .put(
           _uri,
-          headers: const {'Content-Type': 'application/json'},
+          headers: await _authorizedHeaders(),
           body: jsonEncode(product.toJson()),
         )
         .timeout(const Duration(seconds: 10));
@@ -79,7 +91,9 @@ class ProductApiService {
     final uriWithId = _uri.replace(
       queryParameters: {..._uri.queryParameters, 'id': '$id'},
     );
-    final response = await _client.delete(uriWithId).timeout(const Duration(seconds: 10));
+    final response = await _client
+        .delete(uriWithId, headers: await _authorizedHeaders())
+        .timeout(const Duration(seconds: 10));
 
     if (response.statusCode != 200) {
       throw Exception('HTTP ${response.statusCode}: gagal menghapus produk');

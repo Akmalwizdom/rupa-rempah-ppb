@@ -20,6 +20,7 @@ void main() {
             'payment_type': 'qris',
             'gross_amount': '23000.00',
             'shipping_cost': 3000,
+            'sale_id': 9,
             'actions': [],
           }),
           201,
@@ -36,11 +37,14 @@ void main() {
       destinationId: 99,
       courier: 'jne',
       shippingService: 'REG',
+      destination: 'Surakarta',
     );
     final sent = jsonDecode(request.body) as Map<String, dynamic>;
 
     expect(charge.grossAmount, 23000);
     expect(charge.shippingCost, 3000);
+    expect(charge.saleId, 9);
+    expect(sent['shipping']['destination'], 'Surakarta');
     expect(sent.containsKey('gross_amount'), isFalse);
     expect(sent['items'], [
       {'id': 12, 'quantity': 2},

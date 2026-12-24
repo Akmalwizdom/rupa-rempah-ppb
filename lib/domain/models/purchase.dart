@@ -11,6 +11,9 @@ class Purchase {
     this.shippingCost = 0,
     this.shippingService,
     this.shippingDestination,
+    this.paymentStatus = 'settlement',
+    this.hasProof = false,
+    this.saleId,
   });
 
   final String id;
@@ -22,6 +25,9 @@ class Purchase {
   final int shippingCost;
   final String? shippingService;
   final String? shippingDestination;
+  final String paymentStatus;
+  final bool hasProof;
+  final int? saleId;
 
   int get subtotal => total - shippingCost;
 
@@ -42,5 +48,8 @@ class Purchase {
     'shippingCost': shippingCost,
     if (shippingService != null) 'shippingService': shippingService,
     if (shippingDestination != null) 'shippingDestination': shippingDestination,
+    'paymentStatus': paymentStatus,
+    'hasProof': hasProof,
+    if (saleId != null) 'saleId': saleId,
   };
 }

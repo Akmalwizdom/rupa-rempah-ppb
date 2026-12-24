@@ -1,7 +1,8 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+
+import 'api_config.dart';
 
 class MidtransChargeResponse {
   const MidtransChargeResponse({
@@ -10,6 +11,7 @@ class MidtransChargeResponse {
     required this.paymentType,
     required this.grossAmount,
     required this.shippingCost,
+    required this.saleId,
     this.vaNumber,
     this.bank,
     this.billerCode,
@@ -26,6 +28,7 @@ class MidtransChargeResponse {
   final String paymentType;
   final int grossAmount;
   final int shippingCost;
+  final int saleId;
   final String? vaNumber;
   final String? bank;
   final String? billerCode;
@@ -56,19 +59,30 @@ class MidtransStatusResponse {
 }
 
 class MidtransService {
-  MidtransService({http.Client? client, String? baseUrl})
-    : _client = client ?? http.Client(),
-      baseUrl = baseUrl ?? defaultBaseUrl;
+  MidtransService({
+    http.Client? client,
+    String? baseUrl,
+    Future<String?> Function()? tokenProvider,
+  }) : _client = client ?? http.Client(),
+       baseUrl = baseUrl ?? defaultBaseUrl,
+       _tokenProvider = tokenProvider;
 
   static String get defaultBaseUrl {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2/rupa_rempah/api/midtrans.php';
-    }
-    return 'http://localhost/rupa_rempah/api/midtrans.php';
+    return '${ApiConfig.baseUrl}/midtrans.php';
   }
 
   final http.Client _client;
   final String baseUrl;
+  final Future<String?> Function()? _tokenProvider;
+
+  Future<Map<String, String>> _headers({bool json = false}) async {
+    final token = await _tokenProvider?.call();
+    return {
+      'Accept': 'application/json',
+      if (json) 'Content-Type': 'application/json',
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
+  }
 
   Future<MidtransChargeResponse> charge({
     required String orderId,
@@ -77,6 +91,7 @@ class MidtransService {
     required int destinationId,
     required String courier,
     required String shippingService,
+    required String destination,
     String customerName = 'Pelanggan Rupa Rempah',
   }) async {
     final uri = Uri.parse(
@@ -85,10 +100,7 @@ class MidtransService {
     final response = await _client
         .post(
           uri,
-          headers: const {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-          },
+          headers: await _headers(json: true),
           body: jsonEncode({
             'order_id': orderId,
             'channel': channel,
@@ -97,6 +109,7 @@ class MidtransService {
               'destination_id': destinationId,
               'courier': courier,
               'service': shippingService,
+              'destination': destination,
             },
             'customer_name': customerName,
           }),
@@ -162,6 +175,11 @@ class MidtransService {
           (throw const FormatException(
             'Respons server tidak menyertakan shipping_cost.',
           )),
+      saleId:
+          _parseAmount(decoded['sale_id']) ??
+          (throw const FormatException(
+            'Respons server tidak menyertakan sale_id.',
+          )),
       vaNumber: vaNumber,
       bank: bank,
       billerCode: decoded['biller_code']?.toString(),
@@ -180,7 +198,7 @@ class MidtransService {
     ).replace(queryParameters: {'action': 'status', 'order_id': orderId});
 
     final response = await _client
-        .get(uri, headers: const {'Accept': 'application/json'})
+        .get(uri, headers: await _headers())
         .timeout(const Duration(seconds: 15));
 
     final decoded = _decodeResponse(response);

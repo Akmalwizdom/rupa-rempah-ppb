@@ -1,7 +1,8 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+
+import 'api_config.dart';
 
 class RajaOngkirDestination {
   const RajaOngkirDestination({required this.id, required this.label});
@@ -109,12 +110,7 @@ class RajaOngkirService {
 
   int? _cachedOriginId;
 
-  static String get defaultProxyUrl {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2/rupa_rempah/api/rajaongkir.php';
-    }
-    return 'http://localhost/rupa_rempah/api/rajaongkir.php';
-  }
+  static String get defaultProxyUrl => '${ApiConfig.baseUrl}/rajaongkir.php';
 
   Future<int> resolveStoreOriginId() async {
     if (_cachedOriginId != null) return _cachedOriginId!;

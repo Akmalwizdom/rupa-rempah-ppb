@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "216616501533",
+    "project_id": "rupa-rempah",
+    "storage_bucket": "rupa-rempah.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:216616501533:android:0ba914a5a24ead06b9e1f4",
+        "android_client_info": {
+          "package_name": "com.example.rupa_rempah_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBqf3no8HEPV-rC9r52spahRvGUh44GojU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
