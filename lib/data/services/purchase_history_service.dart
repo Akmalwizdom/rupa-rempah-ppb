@@ -43,6 +43,38 @@ class PurchaseHistoryService {
         .toList();
   }
 
+  Future<Map<String, dynamic>> createManualOrder({
+    required String orderId,
+    required List<Map<String, dynamic>> items,
+    required int shippingCost,
+    required int destinationId,
+    required String courier,
+    required String shippingService,
+    required String shippingDestination,
+  }) async {
+    final token = await _requireToken();
+    final response = await _client
+        .post(
+          _endpoint.replace(queryParameters: {'action': 'manual'}),
+          headers: {..._headers(token), 'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'order_id': orderId,
+            'items': items,
+            'shipping': {
+              'cost': shippingCost,
+              'destination_id': destinationId,
+              'courier': courier,
+              'service': shippingService,
+              'destination': shippingDestination,
+            },
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    final body = _decode(response);
+    _ensureSuccess(response, body);
+    return body;
+  }
+
   Future<void> uploadProof({
     required int saleId,
     required String fileName,
@@ -147,6 +179,7 @@ class PurchaseHistoryService {
       shippingCost: _integer(json['shipping_cost']),
       shippingService: json['shipping_service']?.toString(),
       shippingDestination: json['shipping_destination']?.toString(),
+      paymentMethod: json['payment_method']?.toString() ?? '',
       paymentStatus: status,
       hasProof: json['has_proof'] == true || json['has_proof'] == 1,
     );

@@ -98,15 +98,16 @@ void main() {
     expect(tokenStore.value, 'customer-session');
   });
 
-  test('login rejects admin accounts and ends the returned session', () async {
-    final tokenStore = _MemoryTokenStore();
-    var logoutRequested = false;
-    final repository = AuthRepository(
-      baseUrl: 'https://api.example.test/api',
-      tokenStore: tokenStore,
-      client: MockClient((request) async {
-        if (request.method == 'POST' &&
-            request.url.queryParameters['action'] == 'login') {
+  test(
+    'login accepts an admin account and stores its server session',
+    () async {
+      final tokenStore = _MemoryTokenStore();
+      final repository = AuthRepository(
+        baseUrl: 'https://api.example.test/api',
+        tokenStore: tokenStore,
+        client: MockClient((request) async {
+          expect(request.method, 'POST');
+          expect(request.url.queryParameters['action'], 'login');
           return http.Response(
             jsonEncode({
               'user': {
@@ -121,21 +122,88 @@ void main() {
             }),
             200,
           );
+        }),
+      );
+
+      final user = await repository.login(
+        username: 'admin',
+        password: 'correct-password',
+      );
+
+      expect(user.isAdmin, isTrue);
+      expect(tokenStore.value, 'admin-session');
+    },
+  );
+
+  test('restoring an admin session returns the server account role', () async {
+    final tokenStore = _MemoryTokenStore()..value = 'saved-admin-session';
+    final repository = AuthRepository(
+      baseUrl: 'https://api.example.test/api',
+      tokenStore: tokenStore,
+      client: MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(request.url.queryParameters['action'], 'me');
+        expect(request.headers['authorization'], 'Bearer saved-admin-session');
+        return http.Response(
+          jsonEncode({
+            'user': {
+              'id': 5,
+              'full_name': 'Store Admin',
+              'username': 'admin',
+              'role': 'admin',
+              'provider': 'password',
+              'email': null,
+            },
+          }),
+          200,
+        );
+      }),
+    );
+
+    final user = await repository.restoreSession();
+
+    expect(user?.isAdmin, isTrue);
+    expect(tokenStore.value, 'saved-admin-session');
+  });
+
+  test('social login ends an admin session', () async {
+    final tokenStore = _MemoryTokenStore();
+    var logoutRequested = false;
+    final repository = AuthRepository(
+      baseUrl: 'https://api.example.test/api',
+      tokenStore: tokenStore,
+      client: MockClient((request) async {
+        if (request.method == 'POST' &&
+            request.url.queryParameters['action'] == 'social') {
+          return http.Response(
+            jsonEncode({
+              'user': {
+                'id': 5,
+                'full_name': 'Store Admin',
+                'username': 'admin',
+                'role': 'admin',
+                'provider': 'google',
+                'email': null,
+              },
+              'session': {'token': 'admin-social-session'},
+            }),
+            200,
+          );
         }
         logoutRequested =
             request.url.queryParameters['action'] == 'logout' &&
-            request.headers['authorization'] == 'Bearer admin-session';
+            request.headers['authorization'] == 'Bearer admin-social-session';
         return http.Response('{"status":"ok"}', 200);
       }),
     );
 
     await expectLater(
-      repository.login(username: 'admin', password: 'correct-password'),
+      repository.socialLogin('firebase-id-token'),
       throwsA(
         isA<AuthException>().having(
           (error) => error.message,
           'message',
-          'Akun admin tidak dapat masuk ke aplikasi.',
+          'Akun admin hanya dapat masuk dengan username dan password.',
         ),
       ),
     );
@@ -143,46 +211,4 @@ void main() {
     expect(logoutRequested, isTrue);
     expect(tokenStore.value, isNull);
   });
-
-  test(
-    'restoring an admin session ends it instead of opening the app',
-    () async {
-      final tokenStore = _MemoryTokenStore()..value = 'saved-admin-session';
-      var logoutRequested = false;
-      final repository = AuthRepository(
-        baseUrl: 'https://api.example.test/api',
-        tokenStore: tokenStore,
-        client: MockClient((request) async {
-          if (request.method == 'GET' &&
-              request.url.queryParameters['action'] == 'me') {
-            return http.Response(
-              jsonEncode({
-                'user': {
-                  'id': 5,
-                  'full_name': 'Store Admin',
-                  'username': 'admin',
-                  'role': 'admin',
-                  'provider': 'password',
-                  'email': null,
-                },
-              }),
-              200,
-            );
-          }
-          logoutRequested =
-              request.url.queryParameters['action'] == 'logout' &&
-              request.headers['authorization'] == 'Bearer saved-admin-session';
-          return http.Response('{"status":"ok"}', 200);
-        }),
-      );
-
-      await expectLater(
-        repository.restoreSession(),
-        throwsA(isA<AuthException>()),
-      );
-
-      expect(logoutRequested, isTrue);
-      expect(tokenStore.value, isNull);
-    },
-  );
 }

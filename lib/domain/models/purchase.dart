@@ -11,6 +11,7 @@ class Purchase {
     this.shippingCost = 0,
     this.shippingService,
     this.shippingDestination,
+    this.paymentMethod = '',
     this.paymentStatus = 'settlement',
     this.hasProof = false,
     this.saleId,
@@ -25,9 +26,12 @@ class Purchase {
   final int shippingCost;
   final String? shippingService;
   final String? shippingDestination;
+  final String paymentMethod;
   final String paymentStatus;
   final bool hasProof;
   final int? saleId;
+
+  bool get isManualTransfer => paymentMethod == 'manual_transfer';
 
   int get subtotal => total - shippingCost;
 
@@ -48,6 +52,7 @@ class Purchase {
     'shippingCost': shippingCost,
     if (shippingService != null) 'shippingService': shippingService,
     if (shippingDestination != null) 'shippingDestination': shippingDestination,
+    if (paymentMethod.isNotEmpty) 'paymentMethod': paymentMethod,
     'paymentStatus': paymentStatus,
     'hasProof': hasProof,
     if (saleId != null) 'saleId': saleId,

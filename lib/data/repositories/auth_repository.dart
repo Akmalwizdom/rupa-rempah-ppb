@@ -64,7 +64,7 @@ class AuthRepository {
           body: jsonEncode({'username': username.trim(), 'password': password}),
         )
         .timeout(const Duration(seconds: 15));
-    return _requireCustomer(await _acceptSession(response));
+    return _acceptSession(response);
   }
 
   Future<AppUser> socialLogin(String firebaseIdToken) async {
@@ -93,9 +93,7 @@ class AuthRepository {
     }
     final body = _decode(response);
     _ensureSuccess(response, body);
-    return _requireCustomer(
-      AppUser.fromJson(body['user'] as Map<String, dynamic>),
-    );
+    return AppUser.fromJson(body['user'] as Map<String, dynamic>);
   }
 
   Future<AppUser> updateAccount({
@@ -142,7 +140,9 @@ class AuthRepository {
   Future<AppUser> _requireCustomer(AppUser user) async {
     if (!user.isAdmin) return user;
     await logout();
-    throw const AuthException('Akun admin tidak dapat masuk ke aplikasi.');
+    throw const AuthException(
+      'Akun admin hanya dapat masuk dengan username dan password.',
+    );
   }
 
   Future<String> _requireToken() async {

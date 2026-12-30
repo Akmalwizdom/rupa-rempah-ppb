@@ -4,8 +4,11 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -21,7 +24,9 @@ import 'domain/models/product.dart';
 import 'domain/models/purchase.dart';
 import 'domain/models/app_user.dart';
 import 'ui/features/auth/view_models/auth_view_model.dart';
+import 'ui/features/admin/admin_console_screens.dart';
 import 'ui/features/catalog/view_models/catalog_view_model.dart';
+import 'ui/features/payment/manual_transfer_screen.dart';
 import 'data/services/purchase_history_service.dart';
 import 'data/services/midtrans_service.dart';
 import 'ui/features/payment/midtrans_core_payment_screen.dart';
@@ -32,6 +37,7 @@ const ink = Color(0xFF24352B);
 const leaf = Color(0xFF3D6B4A);
 const cream = Color(0xFFF8F5ED);
 const errorInk = Color(0xFFB3261E);
+
 const callCenterNumber = '0856-4223-6040';
 const storeAddress =
     'Jl. Samudra Pasai IX, Kadipiro, Kec. Banjarsari, Kota Surakarta, Jawa Tengah 57136';
@@ -223,6 +229,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final username = TextEditingController();
   final password = TextEditingController();
   bool isRegisterMode = false;
+  Future<void>? _googleSignInInitialization;
   late final AuthViewModel viewModel = AuthViewModel(
     repository: widget.repository,
   );
@@ -268,29 +275,52 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
     try {
-      final AuthProvider provider;
-      if (useGoogle) {
-        provider = GoogleAuthProvider();
-      } else {
-        final facebookProvider = FacebookAuthProvider();
-        if (kIsWeb) {
-          facebookProvider
+      final UserCredential credential;
+      if (kIsWeb) {
+        final AuthProvider provider;
+        if (useGoogle) {
+          provider = GoogleAuthProvider();
+        } else {
+          provider = FacebookAuthProvider()
             ..addScope('email')
             ..setCustomParameters({'display': 'popup'});
         }
-        provider = facebookProvider;
+        final isMobileWeb =
+            defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS;
+        if (isMobileWeb && !useGoogle) {
+          await FirebaseAuth.instance.signInWithRedirect(provider);
+          return;
+        }
+        credential = await FirebaseAuth.instance.signInWithPopup(provider);
+      } else if (useGoogle) {
+        _googleSignInInitialization ??= GoogleSignIn.instance.initialize();
+        await _googleSignInInitialization;
+        final googleUser = await GoogleSignIn.instance.authenticate();
+        final googleIdToken = googleUser.authentication.idToken;
+        if (googleIdToken == null || googleIdToken.isEmpty) {
+          throw StateError('Google tidak mengembalikan ID token.');
+        }
+        credential = await FirebaseAuth.instance.signInWithCredential(
+          GoogleAuthProvider.credential(idToken: googleIdToken),
+        );
+      } else {
+        final result = await FacebookAuth.instance.login(
+          permissions: const ['email', 'public_profile'],
+        );
+        if (result.status == LoginStatus.cancelled) return;
+        final facebookAccessToken = result.accessToken?.tokenString;
+        if (result.status != LoginStatus.success ||
+            facebookAccessToken == null ||
+            facebookAccessToken.isEmpty) {
+          throw StateError(
+            result.message ?? 'Login Facebook gagal mendapatkan access token.',
+          );
+        }
+        credential = await FirebaseAuth.instance.signInWithCredential(
+          FacebookAuthProvider.credential(facebookAccessToken),
+        );
       }
-      final isMobileWeb =
-          kIsWeb &&
-          (defaultTargetPlatform == TargetPlatform.android ||
-              defaultTargetPlatform == TargetPlatform.iOS);
-      if (isMobileWeb && !useGoogle) {
-        await FirebaseAuth.instance.signInWithRedirect(provider);
-        return;
-      }
-      final credential = kIsWeb
-          ? await FirebaseAuth.instance.signInWithPopup(provider)
-          : await FirebaseAuth.instance.signInWithProvider(provider);
       final idToken = await credential.user?.getIdToken();
       if (idToken == null || idToken.isEmpty) {
         throw Exception('Firebase tidak mengembalikan token identitas.');
@@ -384,6 +414,31 @@ class _LoginScreenState extends State<LoginScreen> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       child: const Text('Reset'),
+    );
+  }
+
+  Widget buildSocialButton({
+    required String label,
+    required Widget icon,
+    required bool useGoogle,
+  }) {
+    return SizedBox(
+      height: 48,
+      child: OutlinedButton.icon(
+        onPressed: viewModel.isLoading
+            ? null
+            : () => socialLogin(useGoogle: useGoogle),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: ink,
+          side: BorderSide(color: ink.withValues(alpha: .28)),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        icon: icon,
+        label: Text(label),
+      ),
     );
   }
 
@@ -490,15 +545,87 @@ class _LoginScreenState extends State<LoginScreen> {
                             Expanded(child: buildResetButton()),
                           ],
                         )
-                      else
+                      else ...[
+                        SizedBox(
+                          width: double.infinity,
+                          child: buildSubmitButton('Masuk'),
+                        ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: viewModel.isLoading ? null : resetForm,
+                            child: const Text('Bersihkan isian'),
+                          ),
+                        ),
+                      ],
+                      if (!isRegisterMode) ...[
+                        const SizedBox(height: 12),
                         Row(
                           children: [
-                            Expanded(child: buildSubmitButton('Masuk')),
-                            const SizedBox(width: 12),
-                            Expanded(child: buildResetButton()),
+                            const Expanded(child: Divider()),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              child: Text(
+                                'atau gunakan akun',
+                                style: TextStyle(
+                                  color: ink.withOpacity(.75),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                            const Expanded(child: Divider()),
                           ],
                         ),
-                      const SizedBox(height: 14),
+                        const SizedBox(height: 14),
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final google = buildSocialButton(
+                              label: 'Google',
+                              useGoogle: true,
+                              icon: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: SvgPicture.asset(
+                                  'assets/icons/google.svg',
+                                  fit: BoxFit.contain,
+                                ),
+                              ),
+                            );
+                            final facebook = buildSocialButton(
+                              label: 'Facebook',
+                              useGoogle: false,
+                              icon: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: SvgPicture.asset(
+                                  'assets/icons/facebook.svg',
+                                  fit: BoxFit.contain,
+                                ),
+                              ),
+                            );
+                            if (constraints.maxWidth < 360) {
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  google,
+                                  const SizedBox(height: 10),
+                                  facebook,
+                                ],
+                              );
+                            }
+                            return Row(
+                              children: [
+                                Expanded(child: google),
+                                const SizedBox(width: 12),
+                                Expanded(child: facebook),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                      const SizedBox(height: 12),
                       Center(
                         child: TextButton(
                           onPressed: viewModel.isLoading
@@ -513,61 +640,6 @@ class _LoginScreenState extends State<LoginScreen> {
                             isRegisterMode
                                 ? 'Sudah punya akun? Masuk'
                                 : 'Belum punya akun? Daftar',
-                          ),
-                        ),
-                      ),
-                      if (!isRegisterMode) ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            const Expanded(child: Divider()),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                              ),
-                              child: Text(
-                                'atau masuk dengan',
-                                style: TextStyle(
-                                  color: ink.withOpacity(.75),
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                            const Expanded(child: Divider()),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: viewModel.isLoading
-                                    ? null
-                                    : () => socialLogin(useGoogle: true),
-                                icon: const Icon(Icons.g_mobiledata),
-                                label: const Text('Google'),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: viewModel.isLoading
-                                    ? null
-                                    : () => socialLogin(useGoogle: false),
-                                icon: const Icon(Icons.facebook),
-                                label: const Text('Facebook'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                      const SizedBox(height: 10),
-                      Center(
-                        child: Text(
-                          'Akun dan sesi dikelola oleh server.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: ink.withOpacity(.75),
                           ),
                         ),
                       ),
@@ -590,13 +662,27 @@ void _openAuthenticatedHome(
   bool firebaseConfigured,
 ) {
   final navigator = Navigator.of(context);
-  final historyService = PurchaseHistoryService();
+  if (user.isAdmin) {
+    navigator.pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => AdminDashboardScreen(
+          fullName: user.fullName,
+          onManageProducts: () => navigator.push(
+            MaterialPageRoute(builder: (_) => const AdminProductScreen()),
+          ),
+          onLogout: () => _logout(navigator, repository, firebaseConfigured),
+        ),
+      ),
+    );
+    return;
+  }
+
   navigator.pushReplacement(
     MaterialPageRoute(
       builder: (_) => DashboardScreen(
         user: user,
         repository: repository,
-        historyService: historyService,
+        historyService: PurchaseHistoryService(),
         firebaseConfigured: firebaseConfigured,
       ),
     ),
@@ -961,9 +1047,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
     showModalBottomSheet(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (_) => SafeArea(
-        child: Wrap(
-          children: [
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * .8,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+            children: [
             const Padding(
               padding: EdgeInsets.fromLTRB(24, 4, 24, 10),
               child: Text(
@@ -1037,7 +1130,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 widget.firebaseConfigured,
               ),
             ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1405,6 +1499,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
       'label': 'Indomaret',
       'subtitle': 'Bayar tunai di gerai Indomaret',
       'type': 'store',
+    },
+    {
+      'code': 'manual_transfer',
+      'label': 'Transfer Bank Manual',
+      'subtitle': 'Transfer ke rekening toko & unggah bukti bayar',
+      'type': 'manual',
     },
   ];
 
@@ -2008,7 +2108,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
           const SizedBox(height: 22),
           FilledButton(
             onPressed: (canConfirm && !isCreatingMidtrans)
-                ? _startMidtransPayment
+                ? (selectedPaymentChannel == 'manual_transfer'
+                      ? _startManualTransferPayment
+                      : _startMidtransPayment)
                 : null,
             child: isCreatingMidtrans
                 ? const SizedBox(
@@ -2149,6 +2251,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     return switch (type) {
       'ewallet' => Icons.qr_code_2,
       'store' => Icons.storefront_outlined,
+      'manual' => Icons.upload_file_outlined,
       _ => Icons.account_balance_outlined,
     };
   }
@@ -2156,8 +2259,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
   Future<void> _showPaymentMethodSheet() async {
     const groups = [
       ('ewallet', 'E-Wallet & QRIS'),
-      ('bank', 'Virtual Account / Bank'),
+      ('bank', 'Virtual Account / Bank (Otomatis)'),
       ('store', 'Minimarket'),
+      ('manual', 'Transfer Manual (Verifikasi Admin)'),
     ];
 
     final picked = await showModalBottomSheet<String>(
@@ -2279,6 +2383,59 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
     if (picked != null && mounted) {
       setState(() => selectedPaymentChannel = picked);
+    }
+  }
+
+  Future<void> _startManualTransferPayment() async {
+    setState(() => isCreatingMidtrans = true);
+    try {
+      final orderId = 'RR-${DateTime.now().millisecondsSinceEpoch}';
+      final purchased = selectedItems(widget.catalog);
+      final items = <Map<String, dynamic>>[
+        for (final entry in purchased.entries)
+          {'id': entry.key.id, 'quantity': entry.value},
+      ];
+
+      final res = await widget.historyService.createManualOrder(
+        orderId: orderId,
+        items: items,
+        shippingCost: selectedShipping?.cost ?? 0,
+        destinationId: selectedDestination?.id ?? 0,
+        courier: selectedShipping?.code ?? '',
+        shippingService: selectedShipping?.service ?? '',
+        shippingDestination: selectedDestination?.label ?? '',
+      );
+      final saleId = res['sale_id'] is int
+          ? res['sale_id'] as int
+          : int.tryParse(res['sale_id']?.toString() ?? '') ?? 0;
+      final total = res['total'] is int
+          ? res['total'] as int
+          : int.tryParse(res['total']?.toString() ?? '') ?? 0;
+
+      if (!mounted) return;
+      widget.catalog.clear();
+      await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ManualTransferScreen(
+            orderId: orderId,
+            saleId: saleId,
+            totalAmount: total,
+            formatRupiah: formatRupiah,
+            historyService: widget.historyService,
+          ),
+        ),
+      );
+      if (mounted) {
+        Navigator.popUntil(context, (route) => route.isFirst);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    } finally {
+      if (mounted) setState(() => isCreatingMidtrans = false);
     }
   }
 
@@ -3099,9 +3256,9 @@ Future<AppUser?> showUpdate(
 // ── Admin Product Screen ───────────────────────────────────────────────────
 
 class AdminProductScreen extends StatefulWidget {
-  const AdminProductScreen({super.key, required this.onProductsChanged});
+  const AdminProductScreen({super.key, this.onProductsChanged});
 
-  final VoidCallback onProductsChanged;
+  final VoidCallback? onProductsChanged;
 
   @override
   State<AdminProductScreen> createState() => _AdminProductScreenState();
@@ -3139,6 +3296,8 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
     }
   }
 
+  void _notifyProductsChanged() => widget.onProductsChanged?.call();
+
   Future<void> _delete(Product product) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -3161,7 +3320,7 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
     if (confirmed != true) return;
     try {
       await _productRepository.deleteProduct(product.id!);
-      widget.onProductsChanged();
+      _notifyProductsChanged();
       await _load();
     } catch (error) {
       if (mounted) {
@@ -3180,7 +3339,7 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
       MaterialPageRoute(
         builder: (_) => ProductFormScreen(
           product: product,
-          onSaved: widget.onProductsChanged,
+          onSaved: _notifyProductsChanged,
         ),
       ),
     );

@@ -51,6 +51,9 @@ dependencies:
   cupertino_icons: ^1.0.8
   firebase_core: ^5.1.0
   firebase_auth: ^7.0.1
+  google_sign_in: ^7.2.0
+  flutter_facebook_auth: ^7.3.2
+  flutter_svg: ^2.3.4
   flutter_secure_storage: ^10.3.4
   archive: ^4.0.9
 
@@ -79,6 +82,10 @@ flutter:
   uses-material-design: true
   assets:
     - assets/products/
+    - assets/icons/
+    - lib/ui/features/admin/font_assets/NotoSans-Regular.ttf
+    - lib/ui/features/admin/font_assets/NotoSans-Bold.ttf
+    - lib/ui/features/admin/font_assets/OFL.txt
 
 flutter_launcher_icons:
   android: true

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../data/services/purchase_history_service.dart';
@@ -37,8 +36,6 @@ class _MidtransCorePaymentScreenState extends State<MidtransCorePaymentScreen> {
 
   Timer? _pollTimer;
   bool _isChecking = false;
-  bool _isUploadingProof = false;
-  bool _proofSent = false;
   String _status = 'pending';
 
   @override
@@ -94,44 +91,6 @@ class _MidtransCorePaymentScreenState extends State<MidtransCorePaymentScreen> {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text('$label disalin.')));
-  }
-
-  Future<void> _uploadProof() async {
-    final selected = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp', 'pdf'],
-      withData: true,
-    );
-    if (selected == null || selected.files.isEmpty) return;
-    final file = selected.files.single;
-    final bytes = file.bytes;
-    if (bytes == null || bytes.isEmpty) {
-      _showMessage('File tidak dapat dibaca. Pilih file lain.');
-      return;
-    }
-    setState(() => _isUploadingProof = true);
-    try {
-      await widget.historyService.uploadProof(
-        saleId: widget.charge.saleId,
-        fileName: file.name,
-        bytes: bytes,
-      );
-      if (!mounted) return;
-      setState(() => _proofSent = true);
-      _showMessage('Bukti terkirim. Menunggu pemeriksaan admin.');
-    } catch (error) {
-      if (mounted) {
-        _showMessage(error.toString().replaceFirst('Exception: ', ''));
-      }
-    } finally {
-      if (mounted) setState(() => _isUploadingProof = false);
-    }
-  }
-
-  void _showMessage(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   String get _simulatorUrl {
@@ -280,32 +239,6 @@ class _MidtransCorePaymentScreenState extends State<MidtransCorePaymentScreen> {
                   )
                 : const Text('Saya Sudah Bayar (Cek Status)'),
           ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: _isUploadingProof || _proofSent ? null : _uploadProof,
-            icon: _isUploadingProof
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Icon(
-                    _proofSent
-                        ? Icons.check_circle_outline
-                        : Icons.upload_file_outlined,
-                  ),
-            label: Text(
-              _proofSent ? 'Bukti terkirim' : 'Unggah bukti pembayaran',
-            ),
-          ),
-          if (_proofSent)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text(
-                'Admin akan memeriksa bukti sebelum status transaksi diperbarui.',
-                textAlign: TextAlign.center,
-              ),
-            ),
           if (c.deeplinkUrl == null) ...[
             const SizedBox(height: 10),
             OutlinedButton.icon(

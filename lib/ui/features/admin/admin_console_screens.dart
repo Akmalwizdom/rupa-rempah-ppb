@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:archive/archive.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
@@ -8,6 +7,8 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../../../data/services/admin_api_service.dart';
+import 'excel_file_saver.dart'
+    if (dart.library.js_interop) 'excel_file_saver_web.dart';
 
 const _adminInk = Color(0xFF24352B);
 const _adminLeaf = Color(0xFF3D6B4A);
@@ -649,6 +650,8 @@ class SalesReportsScreen extends StatefulWidget {
 
 class _SalesReportsScreenState extends State<SalesReportsScreen> {
   final _api = AdminApiService();
+  bool? _global = true;
+  bool get _isGlobal => _global ?? true;
   late DateTimeRange _range = DateTimeRange(
     start: DateTime(DateTime.now().year, DateTime.now().month),
     end: DateTime.now(),
@@ -669,6 +672,10 @@ class _SalesReportsScreenState extends State<SalesReportsScreen> {
       '${value.month.toString().padLeft(2, '0')}-'
       '${value.day.toString().padLeft(2, '0')}';
 
+  String _displayDate(DateTime value) =>
+      '${value.day.toString().padLeft(2, '0')}-'
+      '${value.month.toString().padLeft(2, '0')}-${value.year}';
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -676,8 +683,8 @@ class _SalesReportsScreenState extends State<SalesReportsScreen> {
     });
     try {
       final result = await _api.report(
-        from: _date(_range.start),
-        to: _date(_range.end),
+        from: _isGlobal ? '1970-01-01' : _date(_range.start),
+        to: _isGlobal ? _date(DateTime.now()) : _date(_range.end),
       );
       if (mounted) setState(() => _report = result);
     } catch (error) {
@@ -700,22 +707,29 @@ class _SalesReportsScreenState extends State<SalesReportsScreen> {
     await _load();
   }
 
+  Future<void> _selectReport(bool global) async {
+    if (_isGlobal == global) return;
+    setState(() => _global = global);
+    await _load();
+  }
+
   Future<void> _exportExcel() async {
     final report = _report;
     if (report == null) return;
     setState(() => _exporting = true);
     try {
-      final bytes = _xlsxBytes(report);
-      final fileName = 'laporan-penjualan-${_date(_range.start)}.xlsx';
-      final savedPath = await FilePicker.platform.saveFile(
-        dialogTitle: 'Simpan laporan Excel',
-        fileName: fileName,
-        bytes: Uint8List.fromList(bytes),
+      final bytes = _xlsxBytes(report, global: _isGlobal);
+      final fileName = _isGlobal
+          ? 'laporan-penjualan-global-${_date(DateTime.now())}.xlsx'
+          : 'laporan-penjualan-${_date(_range.start)}-${_date(_range.end)}.xlsx';
+      final savedPath = await saveExcelFile(
+        fileName,
+        Uint8List.fromList(bytes),
       );
       if (!mounted || savedPath == null) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Laporan disimpan: $savedPath')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Laporan Excel berhasil diekspor: $savedPath')),
+      );
     } catch (error) {
       if (mounted) _showExportError(error);
     } finally {
@@ -728,9 +742,11 @@ class _SalesReportsScreenState extends State<SalesReportsScreen> {
     if (report == null) return;
     setState(() => _exporting = true);
     try {
-      final document = _reportPdf(report);
+      final document = await _reportPdf(report, global: _isGlobal);
       await Printing.layoutPdf(
-        name: 'laporan-penjualan-${_date(_range.start)}',
+        name: _isGlobal
+            ? 'laporan-penjualan-global-${_date(DateTime.now())}'
+            : 'laporan-penjualan-${_date(_range.start)}-${_date(_range.end)}',
         onLayout: (_) => document.save(),
       );
     } catch (error) {
@@ -749,9 +765,9 @@ class _SalesReportsScreenState extends State<SalesReportsScreen> {
   @override
   Widget build(BuildContext context) {
     final report = _report;
-    final sales = report?['data'] is List
-        ? (report!['data'] as List).whereType<Map<String, dynamic>>().toList()
-        : <Map<String, dynamic>>[];
+    final sales = report == null
+        ? <Map<String, dynamic>>[]
+        : _reportSales(report);
     return Scaffold(
       backgroundColor: _adminCream,
       appBar: AppBar(
@@ -762,21 +778,51 @@ class _SalesReportsScreenState extends State<SalesReportsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          OutlinedButton.icon(
-            onPressed: _loading ? null : _chooseRange,
-            icon: const Icon(Icons.calendar_month_outlined),
-            label: Text('${_date(_range.start)} s.d. ${_date(_range.end)}'),
+          const Text(
+            'Cakupan laporan',
+            style: TextStyle(color: _adminInk, fontWeight: FontWeight.w700),
           ),
+          const SizedBox(height: 8),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('Global')),
+              ButtonSegment(value: false, label: Text('Periodik')),
+            ],
+            selected: {_isGlobal},
+            onSelectionChanged: _loading
+                ? null
+                : (selection) => _selectReport(selection.first),
+          ),
+          if (!_isGlobal) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _loading ? null : _chooseRange,
+              icon: const Icon(Icons.calendar_month_outlined),
+              label: Text(
+                '${_displayDate(_range.start)} s.d. ${_displayDate(_range.end)}',
+              ),
+            ),
+          ] else ...[
+            const SizedBox(height: 8),
+            Text(
+              'Seluruh riwayat penjualan hingga ${_displayDate(DateTime.now())}.',
+              style: const TextStyle(color: _adminInk),
+            ),
+          ],
           const SizedBox(height: 16),
           if (_loading)
             const _LoadingState(label: 'Memuat laporan penjualan')
           else if (_error != null)
             _ErrorState(message: _error!, onRetry: _load)
           else if (sales.isEmpty)
-            const _EmptyState(
+            _EmptyState(
               icon: Icons.receipt_long_outlined,
-              title: 'Belum ada penjualan pada periode ini',
-              detail: 'Pilih periode lain untuk melihat transaksi yang lunas.',
+              title: _isGlobal
+                  ? 'Belum ada penjualan'
+                  : 'Belum ada penjualan pada periode ini',
+              detail: _isGlobal
+                  ? 'Laporan akan menampilkan transaksi lunas setelah tersedia.'
+                  : 'Pilih rentang tanggal lain untuk melihat transaksi lunas.',
             )
           else ...[
             Container(
@@ -789,6 +835,7 @@ class _SalesReportsScreenState extends State<SalesReportsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
+                    '${_isGlobal ? 'Semua periode' : 'Periode terpilih'} · '
                     '${report?['count'] ?? sales.length} transaksi lunas',
                     style: const TextStyle(color: Colors.white),
                   ),
@@ -805,22 +852,19 @@ class _SalesReportsScreenState extends State<SalesReportsScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            Row(
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
               children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _exporting ? null : _exportExcel,
-                    icon: const Icon(Icons.table_view_outlined),
-                    label: const Text('Excel'),
-                  ),
+                OutlinedButton.icon(
+                  onPressed: _exporting ? null : _exportExcel,
+                  icon: const Icon(Icons.table_view_outlined),
+                  label: const Text('Ekspor Excel'),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: _exporting ? null : _exportPdf,
-                    icon: const Icon(Icons.picture_as_pdf_outlined),
-                    label: const Text('PDF'),
-                  ),
+                FilledButton.icon(
+                  onPressed: _exporting ? null : _exportPdf,
+                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('Ekspor PDF'),
                 ),
               ],
             ),
@@ -830,6 +874,11 @@ class _SalesReportsScreenState extends State<SalesReportsScreen> {
                 child: LinearProgressIndicator(),
               ),
             const SizedBox(height: 10),
+            const Text(
+              'Daftar transaksi',
+              style: TextStyle(color: _adminInk, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
             for (final sale in sales) ...[
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(
@@ -846,7 +895,7 @@ class _SalesReportsScreenState extends State<SalesReportsScreen> {
                 ),
                 subtitle: Text(
                   '${sale['customer_name'] ?? 'Konsumen'}\n'
-                  '${sale['created_at'] ?? ''}',
+                  '${_displayReportDate(sale['created_at'])}',
                 ),
                 isThreeLine: true,
                 trailing: Text(
@@ -866,60 +915,186 @@ class _SalesReportsScreenState extends State<SalesReportsScreen> {
   }
 }
 
-pw.Document _reportPdf(Map<String, dynamic> report) {
+Future<pw.Document> _reportPdf(
+  Map<String, dynamic> report, {
+  required bool global,
+}) async {
+  final regularFont = pw.Font.ttf(
+    await rootBundle.load(
+      'lib/ui/features/admin/font_assets/NotoSans-Regular.ttf',
+    ),
+  );
+  final boldFont = pw.Font.ttf(
+    await rootBundle.load(
+      'lib/ui/features/admin/font_assets/NotoSans-Bold.ttf',
+    ),
+  );
   final document = pw.Document();
-  final sales = (report['data'] as List).whereType<Map<String, dynamic>>();
+  final sales = _reportSales(report);
   document.addPage(
     pw.MultiPage(
+      theme: pw.ThemeData.withFont(
+        base: regularFont,
+        bold: boldFont,
+        italic: regularFont,
+        boldItalic: boldFont,
+      ),
       pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.fromLTRB(28, 42, 28, 38),
+      header: (_) => pw.Container(
+        alignment: pw.Alignment.centerRight,
+        padding: const pw.EdgeInsets.only(bottom: 8),
+        decoration: const pw.BoxDecoration(
+          border: pw.Border(
+            bottom: pw.BorderSide(color: PdfColor.fromInt(0xFFD9DED8)),
+          ),
+        ),
+        child: pw.Text(
+          'RUPA REMPAH  /  ADMINISTRASI PENJUALAN',
+          style: pw.TextStyle(
+            color: PdfColor.fromInt(0xFF3D6B4A),
+            fontSize: 8,
+            fontWeight: pw.FontWeight.bold,
+          ),
+        ),
+      ),
+      footer: (context) => pw.Container(
+        alignment: pw.Alignment.centerRight,
+        padding: const pw.EdgeInsets.only(top: 7),
+        decoration: const pw.BoxDecoration(
+          border: pw.Border(
+            top: pw.BorderSide(color: PdfColor.fromInt(0xFFD9DED8)),
+          ),
+        ),
+        child: pw.Text(
+          'Halaman ${context.pageNumber} dari ${context.pagesCount}',
+          style: const pw.TextStyle(
+            color: PdfColor.fromInt(0xFF24352B),
+            fontSize: 8,
+          ),
+        ),
+      ),
       build: (_) => [
         pw.Text(
-          'Laporan Penjualan Rupa Rempah',
-          style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold),
+          'LAPORAN PENJUALAN',
+          style: pw.TextStyle(
+            color: const PdfColor.fromInt(0xFF24352B),
+            fontSize: 17,
+            fontWeight: pw.FontWeight.bold,
+          ),
+        ),
+        pw.SizedBox(height: 3),
+        pw.Text(
+          global ? 'Laporan global' : 'Laporan periodik',
+          style: const pw.TextStyle(
+            color: PdfColor.fromInt(0xFF3D6B4A),
+            fontSize: 10,
+          ),
         ),
         pw.SizedBox(height: 6),
-        pw.Text('Periode: ${report['from']} sampai ${report['to']}'),
-        pw.Text('Transaksi: ${report['count']}'),
-        pw.Text('Total: ${_formatMoney(_asInt(report['total']))}'),
-        pw.SizedBox(height: 16),
-        for (final sale in sales) ...[
-          pw.Container(
-            width: double.infinity,
-            padding: const pw.EdgeInsets.symmetric(vertical: 7),
-            decoration: const pw.BoxDecoration(
-              border: pw.Border(bottom: pw.BorderSide()),
-            ),
-            child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Text(
-                  '${sale['order_id']} · ${sale['customer_name']}',
-                  style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
-                ),
-                pw.Text(
-                  '${sale['created_at']} · ${sale['payment_method']} · '
-                  '${_formatMoney(_asInt(sale['total']))}',
-                ),
-                for (final item
-                    in (sale['items'] as List)
-                        .whereType<Map<String, dynamic>>())
-                  pw.Text(
-                    '${item['name']} x${item['quantity']} '
-                    '(${_formatMoney(_asInt(item['price']))})',
-                  ),
+        pw.Text(
+          'Periode: ${global ? 'Seluruh riwayat hingga ${_displayReportDate(report['to'])}' : '${_displayReportDate(report['from'])} s.d. ${_displayReportDate(report['to'])}'}',
+          style: const pw.TextStyle(color: PdfColor.fromInt(0xFF24352B)),
+        ),
+        pw.Text('Transaksi lunas: ${report['count'] ?? sales.length}'),
+        pw.Text(
+          'Total penjualan: ${_formatMoney(_asInt(report['total']))}',
+          style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+        ),
+        pw.SizedBox(height: 14),
+        pw.TableHelper.fromTextArray(
+          headers: const [
+            'No.',
+            'Transaksi',
+            'Rincian produk',
+            'Subtotal',
+            'Ongkir',
+            'Total',
+          ],
+          data: [
+            for (var index = 0; index < sales.length; index++)
+              [
+                '${index + 1}',
+                '${sales[index]['order_id']?.toString() ?? '-'}\n'
+                    '${sales[index]['customer_name']?.toString() ?? 'Konsumen'}\n'
+                    '${_displayReportDate(sales[index]['created_at'])}',
+                _saleItems(sales[index])
+                    .map(
+                      (item) =>
+                          '${item['name'] ?? 'Produk'} x${item['quantity'] ?? 0} '
+                          '(${_formatMoney(_asInt(item['price']))})',
+                    )
+                    .join('\n'),
+                _formatMoney(_asInt(sales[index]['subtotal'])),
+                _formatMoney(_asInt(sales[index]['shipping_cost'])),
+                _formatMoney(_asInt(sales[index]['total'])),
               ],
+          ],
+          headerStyle: pw.TextStyle(
+            color: PdfColors.white,
+            fontSize: 9,
+            fontWeight: pw.FontWeight.bold,
+          ),
+          headerDecoration: const pw.BoxDecoration(
+            color: PdfColor.fromInt(0xFF3D6B4A),
+          ),
+          headerAlignment: pw.Alignment.centerLeft,
+          cellStyle: const pw.TextStyle(
+            color: PdfColor.fromInt(0xFF24352B),
+            fontSize: 8.5,
+          ),
+          oddCellStyle: const pw.TextStyle(
+            color: PdfColor.fromInt(0xFF24352B),
+            fontSize: 8.5,
+          ),
+          cellPadding: const pw.EdgeInsets.symmetric(
+            horizontal: 4,
+            vertical: 5,
+          ),
+          headerPadding: const pw.EdgeInsets.symmetric(
+            horizontal: 4,
+            vertical: 6,
+          ),
+          cellAlignments: const {
+            0: pw.Alignment.center,
+            3: pw.Alignment.centerRight,
+            4: pw.Alignment.centerRight,
+            5: pw.Alignment.centerRight,
+          },
+          columnWidths: const {
+            0: pw.FlexColumnWidth(0.35),
+            1: pw.FlexColumnWidth(1.8),
+            2: pw.FlexColumnWidth(2.1),
+            3: pw.FlexColumnWidth(0.9),
+            4: pw.FlexColumnWidth(0.8),
+            5: pw.FlexColumnWidth(0.95),
+          },
+          border: pw.TableBorder(
+            bottom: const pw.BorderSide(color: PdfColor.fromInt(0xFFD9DED8)),
+            horizontalInside: const pw.BorderSide(
+              color: PdfColor.fromInt(0xFFD9DED8),
+              width: 0.4,
             ),
           ),
-        ],
+          rowDecoration: const pw.BoxDecoration(color: PdfColors.white),
+          oddRowDecoration: const pw.BoxDecoration(
+            color: PdfColor.fromInt(0xFFF8F5ED),
+          ),
+        ),
       ],
     ),
   );
   return document;
 }
 
-List<int> _xlsxBytes(Map<String, dynamic> report) {
-  final sales = (report['data'] as List).whereType<Map<String, dynamic>>();
+List<int> _xlsxBytes(Map<String, dynamic> report, {required bool global}) {
+  final sales = _reportSales(report);
   final rows = <List<Object?>>[
+    ['Laporan Penjualan ${global ? 'Global' : 'Periodik'} Rupa Rempah'],
+    ['Periode', '${report['from'] ?? '-'} sampai ${report['to'] ?? '-'}'],
+    ['Transaksi', report['count'] ?? sales.length],
+    ['Total', _asInt(report['total'])],
+    [],
     [
       'Order ID',
       'Konsumen',
@@ -934,15 +1109,18 @@ List<int> _xlsxBytes(Map<String, dynamic> report) {
       [
         sale['order_id'],
         sale['customer_name'],
-        sale['created_at'],
-        (sale['items'] as List)
-            .whereType<Map<String, dynamic>>()
-            .map((item) => '${item['name']} x${item['quantity']}')
-            .join(', '),
+        _excelReportDate(sale['created_at']),
+        _saleItems(sale)
+            .map(
+              (item) =>
+                  '${item['name'] ?? 'Produk'} x${item['quantity'] ?? 0} '
+                  '(${_formatMoney(_asInt(item['price']))})',
+            )
+            .join('\n'),
         _asInt(sale['subtotal']),
         _asInt(sale['shipping_cost']),
         _asInt(sale['total']),
-        sale['payment_status'],
+        _paymentStatusLabel(sale['payment_status']),
       ],
   ];
   String columnName(int index) {
@@ -957,6 +1135,7 @@ List<int> _xlsxBytes(Map<String, dynamic> report) {
   }
 
   String escapeXml(String value) => value
+      .replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F]'), '')
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;')
@@ -973,11 +1152,24 @@ List<int> _xlsxBytes(Map<String, dynamic> report) {
     ) {
       final value = rows[rowIndex][columnIndex];
       final ref = '${columnName(columnIndex)}${rowIndex + 1}';
+      final style = rowIndex == 0
+          ? 1
+          : rowIndex == 5
+          ? 2
+          : rowIndex >= 6 && (columnIndex == 3)
+          ? 6
+          : rowIndex >= 6 && columnIndex >= 4 && columnIndex <= 6
+          ? 5
+          : rowIndex >= 1 && rowIndex <= 3 && columnIndex == 0
+          ? 3
+          : rowIndex >= 1 && rowIndex <= 3 && columnIndex == 1
+          ? (rowIndex == 3 ? 5 : 4)
+          : 0;
       if (value is num) {
-        cells.add('<c r="$ref"><v>$value</v></c>');
+        cells.add('<c r="$ref" s="$style"><v>$value</v></c>');
       } else {
         cells.add(
-          '<c r="$ref" t="inlineStr"><is><t xml:space="preserve">'
+          '<c r="$ref" s="$style" t="inlineStr"><is><t xml:space="preserve">'
           '${escapeXml(value?.toString() ?? '')}</t></is></c>',
         );
       }
@@ -992,6 +1184,7 @@ List<int> _xlsxBytes(Map<String, dynamic> report) {
         '<Default Extension="xml" ContentType="application/xml"/>'
         '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
         '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
         '</Types>',
     '_rels/.rels':
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -1007,11 +1200,56 @@ List<int> _xlsxBytes(Map<String, dynamic> report) {
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
         '</Relationships>',
+    'xl/styles.xml':
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;Rp&quot; #,##0"/></numFmts>'
+        '<fonts count="4">'
+        '<font><sz val="11"/><name val="Aptos"/></font>'
+        '<font><b/><sz val="16"/><color rgb="FF24352B"/><name val="Aptos Display"/></font>'
+        '<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Aptos"/></font>'
+        '<font><b/><sz val="11"/><color rgb="FF24352B"/><name val="Aptos"/></font>'
+        '</fonts>'
+        '<fills count="3">'
+        '<fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FF3D6B4A"/><bgColor indexed="64"/></patternFill></fill>'
+        '</fills>'
+        '<borders count="2">'
+        '<border><left/><right/><top/><bottom/><diagonal/></border>'
+        '<border><left/><right/><top/><bottom style="thin"><color rgb="FFD9DED8"/></bottom><diagonal/></border>'
+        '</borders>'
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        '<cellXfs count="7">'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+        '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>'
+        '<xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+        '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'
+        '</cellXfs>'
+        '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+        '</styleSheet>',
     'xl/worksheets/sheet1.xml':
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-        '<sheetData>${sheetRows.join()}</sheetData></worksheet>',
+        '<sheetFormatPr defaultRowHeight="19"/>'
+        '<cols>'
+        '<col min="1" max="1" width="12" customWidth="1"/>'
+        '<col min="2" max="2" width="20" customWidth="1"/>'
+        '<col min="3" max="3" width="24" customWidth="1"/>'
+        '<col min="4" max="4" width="15" customWidth="1"/>'
+        '<col min="5" max="5" width="54" customWidth="1"/>'
+        '<col min="6" max="8" width="17" customWidth="1"/>'
+        '</cols>'
+        '<sheetData>${sheetRows.join()}</sheetData>'
+        '<autoFilter ref="A6:H${rows.length}"/>'
+        '<mergeCells count="4"><mergeCell ref="A1:H1"/><mergeCell ref="B2:H2"/><mergeCell ref="B3:H3"/><mergeCell ref="B4:H4"/></mergeCells>'
+        '<pageMargins left="0.25" right="0.25" top="0.5" bottom="0.5" header="0.2" footer="0.2"/>'
+        '<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>',
   };
   final archive = Archive();
   for (final entry in files.entries) {
@@ -1019,6 +1257,18 @@ List<int> _xlsxBytes(Map<String, dynamic> report) {
     archive.addFile(ArchiveFile(entry.key, bytes.length, bytes));
   }
   return ZipEncoder().encode(archive);
+}
+
+List<Map<String, dynamic>> _reportSales(Map<String, dynamic> report) {
+  final data = report['data'];
+  if (data is! List) return const [];
+  return data.whereType<Map<String, dynamic>>().toList();
+}
+
+List<Map<String, dynamic>> _saleItems(Map<String, dynamic> sale) {
+  final items = sale['items'];
+  if (items is! List) return const [];
+  return items.whereType<Map<String, dynamic>>().toList();
 }
 
 class _LoadingState extends StatelessWidget {
@@ -1109,6 +1359,62 @@ class _EmptyState extends StatelessWidget {
 
 String _formatMoney(int value) =>
     'Rp ${value.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (match) => '.')}';
+
+String _displayReportDate(Object? value) {
+  final raw = value?.toString() ?? '';
+  final parsed = DateTime.tryParse(raw);
+  if (parsed == null) return raw.isEmpty ? '-' : raw;
+  const months = [
+    'Januari',
+    'Februari',
+    'Maret',
+    'April',
+    'Mei',
+    'Juni',
+    'Juli',
+    'Agustus',
+    'September',
+    'Oktober',
+    'November',
+    'Desember',
+  ];
+  final date = '${parsed.day} ${months[parsed.month - 1]} ${parsed.year}';
+  if (raw.length <= 10) return date;
+  return '$date ${parsed.hour.toString().padLeft(2, '0')}:'
+      '${parsed.minute.toString().padLeft(2, '0')}';
+}
+
+String _excelReportDate(Object? value) {
+  final raw = value?.toString() ?? '';
+  final parsed = DateTime.tryParse(raw);
+  if (parsed == null) return raw.isEmpty ? '-' : raw;
+  final date =
+      '${parsed.year.toString().padLeft(4, '0')}-'
+      '${parsed.month.toString().padLeft(2, '0')}-'
+      '${parsed.day.toString().padLeft(2, '0')}';
+  if (raw.length <= 10) return date;
+  return '$date ${parsed.hour.toString().padLeft(2, '0')}:'
+      '${parsed.minute.toString().padLeft(2, '0')}';
+}
+
+String _paymentStatusLabel(Object? value) {
+  switch (value?.toString()) {
+    case 'settlement':
+    case 'capture':
+    case 'manual_paid':
+      return 'Lunas';
+    case 'pending':
+      return 'Menunggu pembayaran';
+    case 'proof_rejected':
+      return 'Bukti ditolak';
+    case 'expire':
+      return 'Kedaluwarsa';
+    case 'cancel':
+      return 'Dibatalkan';
+    default:
+      return value?.toString().replaceAll('_', ' ') ?? '-';
+  }
+}
 
 int _asInt(Object? value) =>
     value is int ? value : int.tryParse(value?.toString() ?? '') ?? 0;

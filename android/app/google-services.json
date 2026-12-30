@@ -12,7 +12,20 @@
           "package_name": "com.example.rupa_rempah_app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "216616501533-268nf850r2c72k1r3pjrdt6durjersvk.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.rupa_rempah_app",
+            "certificate_hash": "c1e09806b7c0414a7cd9788c188cc5032b759c5d"
+          }
+        },
+        {
+          "client_id": "216616501533-4gkr9fkucu294c4lq5s99vqm5defrf5k.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyBqf3no8HEPV-rC9r52spahRvGUh44GojU"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "216616501533-4gkr9fkucu294c4lq5s99vqm5defrf5k.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

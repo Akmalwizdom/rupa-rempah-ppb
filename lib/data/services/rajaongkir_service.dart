@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'api_config.dart';
+import 'session_token_store.dart';
 
 class RajaOngkirDestination {
   const RajaOngkirDestination({required this.id, required this.label});
@@ -99,14 +100,27 @@ class RajaOngkirCostOption {
 }
 
 class RajaOngkirService {
-  RajaOngkirService({http.Client? client, String? proxyUrl})
-    : _client = client ?? http.Client(),
-      proxyUrl = proxyUrl ?? defaultProxyUrl;
+  RajaOngkirService({
+    http.Client? client,
+    SessionTokenStore? tokenStore,
+    String? proxyUrl,
+  }) : _client = client ?? http.Client(),
+       _tokenStore = tokenStore ?? const SessionTokenStore(),
+       proxyUrl = proxyUrl ?? defaultProxyUrl;
 
   static const String storeOriginQuery = '57136';
 
   final http.Client _client;
+  final SessionTokenStore _tokenStore;
   final String proxyUrl;
+
+  Future<Map<String, String>> _authHeaders() async {
+    final token = await _tokenStore.read();
+    return {
+      'Accept': 'application/json',
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
+  }
 
   int? _cachedOriginId;
 
@@ -136,7 +150,7 @@ class RajaOngkirService {
 
     final response = await _client.get(
       uri,
-      headers: const {'Accept': 'application/json'},
+      headers: await _authHeaders(),
     );
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;
 
@@ -168,8 +182,8 @@ class RajaOngkirService {
 
     final response = await _client.post(
       uri,
-      headers: const {
-        'Accept': 'application/json',
+      headers: {
+        ...await _authHeaders(),
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: {
