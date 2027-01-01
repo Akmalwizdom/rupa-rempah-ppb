@@ -329,7 +329,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Dari Kadipiro, Banjarsari, Surakarta Â· Berat ${_estimatedWeightGrams}g',
+                  'Dari Kadipiro, Banjarsari, Surakarta · Berat ${_estimatedWeightGrams}g',
                   style: TextStyle(
                     color: ink.withValues(alpha: 0.78),
                     fontSize: 13,
@@ -569,7 +569,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      '${active.cleanServiceName} Â· ${formatRupiah(active.cost)}',
+                                      '${active.cleanServiceName} · ${formatRupiah(active.cost)}',
                                       style: const TextStyle(
                                         fontWeight: FontWeight.w700,
                                         fontSize: 14,
@@ -581,7 +581,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
-                                      subtitleParts.join(' Â· '),
+                                      subtitleParts.join(' · '),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -827,7 +827,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  subtitleParts.join(' Â· '),
+                                  subtitleParts.join(' · '),
                                   style: TextStyle(
                                     color: ink.withValues(alpha: 0.78),
                                     fontSize: 12,
