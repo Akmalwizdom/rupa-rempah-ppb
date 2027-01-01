@@ -25,6 +25,38 @@ class _PaymentScreenState extends State<PaymentScreen> {
     {'code': 'sicepat', 'label': 'SiCepat'},
   ];
 
+  static const Map<String, String> _channelLogos = {
+    'qris': 'assets/logos/qris.svg',
+    'gopay': 'assets/logos/gopay.svg',
+    'shopeepay': 'assets/logos/shopeepay.svg',
+    'bca': 'assets/logos/bank-central-asia.svg',
+    'bni': 'assets/logos/bank-negara-indonesia-bni.svg',
+    'bri': 'assets/logos/bank-bri.svg',
+    'mandiri': 'assets/logos/bank-mandiri-2016.svg',
+    'permata': 'assets/logos/Permata_Bank_(2024).svg',
+    'cimb': 'assets/logos/CIMB_Niaga_logo.svg',
+    'alfamart': 'assets/logos/Alfamart_logo.svg',
+    'indomaret': 'assets/logos/Indomaret.svg',
+  };
+
+  Widget _channelLogo(String code, String type) {
+    final asset = _channelLogos[code];
+    return Container(
+      width: 48,
+      height: 30,
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: ink.withValues(alpha: 0.1)),
+      ),
+      alignment: Alignment.center,
+      child: asset != null
+          ? SvgPicture.asset(asset, fit: BoxFit.contain)
+          : Icon(_channelIcon(type), color: leaf, size: 18),
+    );
+  }
+
   static const List<Map<String, String>> _paymentChannels = [
     {
       'code': 'qris',
@@ -642,10 +674,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
                         ),
                         child: Row(
                           children: [
-                            Icon(
-                              _channelIcon(selected['type']!),
-                              color: leaf,
-                              size: 22,
+                            _channelLogo(
+                              selected['code']!,
+                              selected['type']!,
                             ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -928,7 +959,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
                                   : ink.withValues(alpha: 0.7),
                               size: 20,
                             ),
-                            const SizedBox(width: 12),
+                            const SizedBox(width: 10),
+                            _channelLogo(code, ch['type']!),
+                            const SizedBox(width: 10),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,

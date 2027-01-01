@@ -83,6 +83,7 @@ flutter:
   assets:
     - assets/products/
     - assets/icons/
+    - assets/logos/
     - lib/ui/features/admin/font_assets/NotoSans-Regular.ttf
     - lib/ui/features/admin/font_assets/NotoSans-Bold.ttf
     - lib/ui/features/admin/font_assets/OFL.txt
