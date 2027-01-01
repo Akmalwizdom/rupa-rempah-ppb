@@ -41,19 +41,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   Widget _channelLogo(String code, String type) {
     final asset = _channelLogos[code];
-    return Container(
+    return SizedBox(
       width: 48,
       height: 30,
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: ink.withValues(alpha: 0.1)),
+      child: Center(
+        child: asset != null
+            ? SvgPicture.asset(asset, fit: BoxFit.contain)
+            : Icon(_channelIcon(type), color: leaf, size: 22),
       ),
-      alignment: Alignment.center,
-      child: asset != null
-          ? SvgPicture.asset(asset, fit: BoxFit.contain)
-          : Icon(_channelIcon(type), color: leaf, size: 18),
     );
   }
 
@@ -959,9 +954,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                                   : ink.withValues(alpha: 0.7),
                               size: 20,
                             ),
-                            const SizedBox(width: 10),
-                            _channelLogo(code, ch['type']!),
-                            const SizedBox(width: 10),
+                            const SizedBox(width: 12),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -985,13 +978,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
                                 ],
                               ),
                             ),
-                            Icon(
-                              _channelIcon(type),
-                              color: isSelected
-                                  ? leaf
-                                  : ink.withValues(alpha: 0.7),
-                              size: 20,
-                            ),
+                            const SizedBox(width: 10),
+                            _channelLogo(code, ch['type']!),
                           ],
                         ),
                       ),
