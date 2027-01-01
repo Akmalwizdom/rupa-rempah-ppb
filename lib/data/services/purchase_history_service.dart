@@ -162,7 +162,9 @@ class PurchaseHistoryService {
     }
     final total = _integer(json['total']);
     final status = json['payment_status']?.toString() ?? 'pending';
-    final createdAt = DateTime.tryParse(json['created_at']?.toString() ?? '');
+    final rawCreatedAt = json['created_at']?.toString().trim() ?? '';
+    final normalizedCreatedAt = _normalizeTimestamp(rawCreatedAt);
+    final createdAt = DateTime.tryParse(normalizedCreatedAt);
     if (createdAt == null) {
       throw const FormatException('Waktu transaksi dari server tidak valid.');
     }
@@ -183,6 +185,14 @@ class PurchaseHistoryService {
       paymentStatus: status,
       hasProof: json['has_proof'] == true || json['has_proof'] == 1,
     );
+  }
+
+  String _normalizeTimestamp(String value) {
+    if (value.isEmpty) return value;
+    final hasZone = RegExp(r'(Z|[+-]\d{2}:?\d{2})$', caseSensitive: false)
+        .hasMatch(value);
+    if (hasZone) return value;
+    return '${value.replaceFirst(' ', 'T')}Z';
   }
 
   int _integer(Object? value) =>

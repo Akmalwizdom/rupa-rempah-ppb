@@ -36,7 +36,21 @@ class _MidtransCorePaymentScreenState extends State<MidtransCorePaymentScreen> {
 
   Timer? _pollTimer;
   bool _isChecking = false;
+  bool _handledFailure = false;
   String _status = 'pending';
+
+  static const _failedStatuses = {'deny', 'cancel', 'expire', 'failure'};
+
+  bool get _isFailed => _failedStatuses.contains(_status);
+
+  String get _statusLabel => switch (_status) {
+    'pending' => 'Menunggu bayar',
+    'settlement' || 'capture' => 'Lunas',
+    'expire' => 'Kedaluwarsa',
+    'cancel' => 'Dibatalkan',
+    'deny' || 'failure' => 'Gagal',
+    _ => _status,
+  };
 
   @override
   void initState() {
@@ -66,11 +80,19 @@ class _MidtransCorePaymentScreenState extends State<MidtransCorePaymentScreen> {
         Navigator.pop(context, true);
         return;
       }
+      if (_failedStatuses.contains(res.transactionStatus)) {
+        _pollTimer?.cancel();
+        if (!_handledFailure) {
+          _handledFailure = true;
+          await _showFailedDialog(res.transactionStatus);
+        }
+        return;
+      }
       if (!silent) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Status saat ini: ${res.transactionStatus}. Selesaikan pembayaran terlebih dahulu.',
+              'Status saat ini: $_statusLabel. Selesaikan pembayaran terlebih dahulu.',
             ),
           ),
         );
@@ -118,10 +140,71 @@ class _MidtransCorePaymentScreenState extends State<MidtransCorePaymentScreen> {
     };
   }
 
+  Future<void> _showFailedDialog(String status) async {
+    final message = switch (status) {
+      'expire' =>
+        'Batas waktu pembayaran telah habis. Silakan buat pesanan baru dari keranjang.',
+      'cancel' =>
+        'Transaksi ini telah dibatalkan. Silakan buat pesanan baru jika ingin melanjutkan.',
+      _ =>
+        'Pembayaran gagal diproses oleh sistem. Silakan coba lagi atau pilih metode lain.',
+    };
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        icon: const Icon(Icons.error_outline, color: Colors.red, size: 44),
+        title: const Text('Pembayaran Tidak Berhasil'),
+        content: Text(message, textAlign: TextAlign.center),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+    if (mounted) Navigator.pop(context, false);
+  }
+
+  Future<bool> _confirmLeave() async {
+    if (_isFailed) return true;
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Keluar dari Pembayaran?'),
+        content: const Text(
+          'Pesanan ini masih berstatus Menunggu bayar. Kamu bisa mengecek statusnya nanti di menu Riwayat Pembelian.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Tetap di sini'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Keluar'),
+          ),
+        ],
+      ),
+    );
+    return leave == true;
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.charge;
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final shouldLeave = await _confirmLeave();
+        if (shouldLeave && context.mounted) {
+          _pollTimer?.cancel();
+          Navigator.pop(context, false);
+        }
+      },
+      child: Scaffold(
       backgroundColor: _cream,
       appBar: AppBar(
         title: const Text('Selesaikan Pembayaran'),
@@ -158,13 +241,17 @@ class _MidtransCorePaymentScreenState extends State<MidtransCorePaymentScreen> {
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFFF4E5),
+                        color: _isFailed
+                            ? const Color(0xFFFDECEC)
+                            : const Color(0xFFFFF4E5),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Text(
-                        _status == 'pending' ? 'Menunggu bayar' : _status,
-                        style: const TextStyle(
-                          color: Color(0xFF9A5B00),
+                        _statusLabel,
+                        style: TextStyle(
+                          color: _isFailed
+                              ? const Color(0xFFB3261E)
+                              : const Color(0xFF9A5B00),
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
@@ -220,7 +307,7 @@ class _MidtransCorePaymentScreenState extends State<MidtransCorePaymentScreen> {
           if (c.qrUrl == null && c.deeplinkUrl != null) _buildDeeplinkCard(c),
           const SizedBox(height: 20),
           FilledButton(
-            onPressed: _isChecking ? null : () => _checkStatus(),
+            onPressed: (_isChecking || _isFailed) ? null : () => _checkStatus(),
             style: FilledButton.styleFrom(
               backgroundColor: _leaf,
               minimumSize: const Size.fromHeight(50),
@@ -255,11 +342,12 @@ class _MidtransCorePaymentScreenState extends State<MidtransCorePaymentScreen> {
                 ),
               ),
               icon: const Icon(Icons.open_in_new, size: 18),
-              label: const Text('Buka Simulator Sandbox Midtrans'),
+              label: const Text('Selesaikan Pembayaran'),
             ),
           ],
         ],
       ),
+    ),
     );
   }
 
